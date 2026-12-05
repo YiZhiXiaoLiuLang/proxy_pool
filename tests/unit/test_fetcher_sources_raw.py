@@ -47,6 +47,9 @@ PARAMS = [pytest.param(module_path, class_name, name, url,
                        id=name.replace("_", "-"))
           for module_path, class_name, name, url in FETCHER_CLASSES]
 
+# 生产池两次快照中零 CN 条目的源, 默认禁用
+DISABLED_BY_REGION = {"fyvri"}
+
 
 def _load(module_path, class_name):
     module = importlib.import_module(module_path)
@@ -86,10 +89,10 @@ def test_interface(module_path, class_name, name, url):
 
 @pytest.mark.parametrize("module_path,class_name,name,url", PARAMS)
 def test_enabled_flag(module_path, class_name, name, url):
-    """fyvri 单轮 24 万条且存活率仅 0.2%, 默认禁用; 其余源启用"""
+    """零 CN 源默认禁用; 其余源启用"""
     cls = _load(module_path, class_name)
     assert isinstance(cls.enabled, bool)
-    if name == "fyvri":
+    if name in DISABLED_BY_REGION:
         assert cls.enabled is False
     else:
         assert cls.enabled is True

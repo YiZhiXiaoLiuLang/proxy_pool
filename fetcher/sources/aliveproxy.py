@@ -40,7 +40,7 @@ class AliveProxyFetcher(BaseFetcher):
 
     name = "aliveproxy"
     url = "http://www.aliveproxy.com/"
-    enabled = False
+    enabled = True
 
     urls = [
         "http://www.aliveproxy.com/high-anonymity-proxy-list/",

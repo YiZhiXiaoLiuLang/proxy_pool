@@ -37,7 +37,7 @@ class XicidailiFetcher(BaseFetcher):
 
     name = "xicidaili"
     url = "https://www.xicidaili.com/"
-    enabled = False
+    enabled = True
 
     urls = [
         "https://www.xicidaili.com/nn/",  # 高匿

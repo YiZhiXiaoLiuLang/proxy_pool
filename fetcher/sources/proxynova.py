@@ -72,7 +72,7 @@ class ProxyNovaFetcher(BaseFetcher):
 
     name = "proxynova"
     url = "https://www.proxynova.com/proxy-server-list/"
-    enabled = False
+    enabled = True
 
     def fetch(self):
         try:

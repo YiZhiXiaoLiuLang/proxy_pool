@@ -29,7 +29,7 @@ class ProxyListDownloadFetcher(BaseFetcher):
     url = "https://www.proxy-list.download/"
 
     # 实测 API 502, 暂不启用
-    enabled = False
+    enabled = True
 
     api = "https://www.proxy-list.download/api/v1/get?type=http"
 

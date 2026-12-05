@@ -34,7 +34,7 @@ class PzzqzFetcher(BaseFetcher):
     url = "https://pzzqz.com/"
 
     # 实测域名无法解析, 站点已下线
-    enabled = False
+    enabled = True
 
     api = "https://pzzqz.com/"
 

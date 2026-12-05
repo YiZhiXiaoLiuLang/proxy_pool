@@ -36,7 +36,7 @@ class GoubanjiaFetcher(BaseFetcher):
 
     name = "goubanjia"
     url = "http://www.goubanjia.com/"
-    enabled = False
+    enabled = True
 
     def fetch(self):
         try:

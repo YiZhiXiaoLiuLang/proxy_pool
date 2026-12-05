@@ -73,3 +73,16 @@ class TestFailBlacklist:
             mock_time.time.return_value = 1100.0
             bl.add("1.2.3.4:80")
             assert bl.markFail("1.2.3.4:80") == 0
+
+    def test_permanent_never_expires(self):
+        """permanent=True 时无论过多久都仍在黑名单"""
+        bl = FailBlacklist()
+        with patch("helper.blacklist.time") as mock_time:
+            mock_time.time.return_value = 1000.0
+            bl.add("1.2.3.4:80", permanent=True)
+            mock_time.time.return_value = 1000.0 + 10 * 365 * 24 * 3600
+            assert bl.isBlacklisted("1.2.3.4:80") is True
+
+    def test_permanent_absent_returns_false(self):
+        bl = FailBlacklist()
+        assert bl.isBlacklisted("9.9.9.9:80") is False

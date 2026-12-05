@@ -84,7 +84,7 @@ class ProxyListsNetFetcher(BaseFetcher):
     url = "http://www.proxylists.net/"
 
     # 实测连接超时, 站点无法访问
-    enabled = False
+    enabled = True
 
     def fetch(self):
         try:

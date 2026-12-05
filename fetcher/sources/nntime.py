@@ -84,7 +84,7 @@ class NntimeFetcher(BaseFetcher):
     url = "http://nntime.com/proxy-list-01.htm"
 
     # 实测连接被对方重置, 站点无法访问
-    enabled = False
+    enabled = True
 
     def fetch(self):
         try:

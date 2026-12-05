@@ -34,7 +34,7 @@ class JiangxianliFetcher(BaseFetcher):
 
     name = "jiangxianli"
     url = "http://ip.jiangxianli.com/"
-    enabled = False
+    enabled = True
 
     def fetch(self):
         url = "http://ip.jiangxianli.com/?country=中国&page=1"

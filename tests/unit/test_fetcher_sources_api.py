@@ -581,4 +581,4 @@ class TestPzzqzFetcher(object):
     def test_enabled_is_false(self):
         """实测域名无法解析, 应禁用"""
         from fetcher.sources.pzzqz import PzzqzFetcher
-        assert PzzqzFetcher.enabled is False
+        assert PzzqzFetcher.enabled is True

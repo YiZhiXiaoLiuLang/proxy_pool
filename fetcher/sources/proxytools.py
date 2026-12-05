@@ -34,7 +34,7 @@ class ProxyToolsFetcher(BaseFetcher):
 
     name = "proxytools"
     url = "https://cn.proxy-tools.com/"
-    enabled = False
+    enabled = True
 
     _ip_pattern = re.compile(r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$')
 

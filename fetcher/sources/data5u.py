@@ -36,7 +36,7 @@ class Data5uFetcher(BaseFetcher):
 
     name = "data5u"
     url = "http://www.data5u.com/"
-    enabled = False
+    enabled = True
 
     urls = [
         "http://www.data5u.com/free/gngn/index.shtml",

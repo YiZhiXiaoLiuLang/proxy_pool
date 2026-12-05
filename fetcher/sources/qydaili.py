@@ -32,7 +32,7 @@ class QydailiFetcher(BaseFetcher):
 
     name = "qydaili"
     url = "http://www.qydaili.com/free/?action=china&page=1"
-    enabled = False
+    enabled = True
 
     def fetch(self):
         urls = [

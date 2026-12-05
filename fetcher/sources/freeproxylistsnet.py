@@ -35,7 +35,7 @@ class FreeProxyListsNetFetcher(BaseFetcher):
 
     name = "freeproxylistsnet"
     url = "https://www.freeproxylists.net/zh/"
-    enabled = False
+    enabled = True
 
     def fetch(self):
         target_url = ("https://www.freeproxylists.net/zh/"

@@ -35,7 +35,7 @@ class CoderBusyFetcher(BaseFetcher):
 
     name = "coderbusy"
     url = "https://proxy.coderbusy.com/"
-    enabled = False
+    enabled = True
 
     def fetch(self):
         try:

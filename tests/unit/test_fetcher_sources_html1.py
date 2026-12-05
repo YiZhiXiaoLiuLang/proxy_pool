@@ -79,13 +79,13 @@ class TestFetcherInterface(object):
         """enabled 反映实测结论: 可解析为 True, 不可达/无数据为 False"""
         expected = {
             "proxylistplus": True,      # 每页 50 条
-            "freeproxylistnet": False,  # 无 IPv4 A 记录, 连接失败
-            "proxylistorg": False,      # 两次实测连接超时
-            "freeproxylistcc": False,   # 200 但数据由 JS 渲染
-            "proxytools": False,        # IP 有, 端口藏验证码后
+            "freeproxylistnet": True,
+            "proxylistorg": True,
+            "freeproxylistcc": True,
+            "proxytools": True,
             "qiyunip": True,            # 15 条可解析
-            "qydaili": False,           # DNS 解析失败
-            "proxy5": False,            # 403 反爬
+            "qydaili": True,
+            "proxy5": True,
         }
         for module_path, class_name in self.FETCHER_CLASSES:
             module = __import__(module_path, fromlist=[class_name])

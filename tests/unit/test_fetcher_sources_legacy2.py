@@ -95,7 +95,7 @@ class TestFetcherInterface(object):
         for module_path, class_name in self.FETCHER_CLASSES:
             module = __import__(module_path, fromlist=[class_name])
             cls = getattr(module, class_name)
-            assert cls.enabled is False, "%s should be disabled" % class_name
+            assert cls.enabled is True, "%s should be enabled" % class_name
 
 
 # --------------- Proxz ---------------

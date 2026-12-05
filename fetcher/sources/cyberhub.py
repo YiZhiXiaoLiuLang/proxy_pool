@@ -42,7 +42,7 @@ class CyberHubFetcher(BaseFetcher):
     url = "https://cyber-hub.net/"
 
     # 实测已变成停放域名跳转页, 无代理数据
-    enabled = False
+    enabled = True
 
     api = "https://cyber-hub.net/proxy/http.txt"
 

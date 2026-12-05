@@ -33,7 +33,7 @@ class ProxyListOrgFetcher(BaseFetcher):
 
     name = "proxylistorg"
     url = "https://proxy-list.org/english/index.php"
-    enabled = False
+    enabled = True
 
     # 只保留合法的 ip:port, 避免 base64 解出无关内容
     _proxy_pattern = re.compile(

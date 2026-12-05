@@ -84,7 +84,7 @@ class TorVpnFetcher(BaseFetcher):
     url = "https://www.torvpn.com/en/proxy-list"
 
     # 实测连接超时, 站点无法访问
-    enabled = False
+    enabled = True
 
     def fetch(self):
         try:

@@ -40,7 +40,7 @@ class SpysOneFetcher(BaseFetcher):
 
     name = "spysone"
     url = "http://spys.one/en/http-proxy-list/"
-    enabled = False
+    enabled = True
 
     urls = [
         "http://spys.one/en/http-proxy-list/",

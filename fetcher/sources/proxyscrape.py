@@ -30,7 +30,7 @@ class ProxyScrapeFetcher(BaseFetcher):
     url = "https://proxyscrape.com/"
 
     # 实测连接超时, 暂不启用
-    enabled = False
+    enabled = True
 
     api = ("https://api.proxyscrape.com/v2/?request=displayproxies"
            "&protocol=http&timeout=10000&country=all")

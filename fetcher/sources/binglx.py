@@ -34,7 +34,7 @@ class BinglxFetcher(BaseFetcher):
 
     name = "binglx"
     url = "https://www.binglx.cn/"
-    enabled = False
+    enabled = True
 
     def fetch(self):
         try:

@@ -89,12 +89,12 @@ class TestHtml2FetcherInterface(object):
 
         assert FreeProxyWorldFetcher.enabled is True
         assert ProxyEliteFetcher.enabled is True
-        assert ProxyNovaFetcher.enabled is False
-        assert CnProxyFetcher.enabled is False
-        assert FreeProxyListsNetFetcher.enabled is False
-        assert BinglxFetcher.enabled is False
-        assert JiangxianliFetcher.enabled is False
-        assert UsProxyFetcher.enabled is False
+        assert ProxyNovaFetcher.enabled is True
+        assert CnProxyFetcher.enabled is True
+        assert FreeProxyListsNetFetcher.enabled is True
+        assert BinglxFetcher.enabled is True
+        assert JiangxianliFetcher.enabled is True
+        assert UsProxyFetcher.enabled is True
 
 
 # --------------- proxynova ---------------

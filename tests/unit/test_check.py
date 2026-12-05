@@ -38,6 +38,7 @@ class TestDoValidator:
 
         mock_conf = MagicMock()
         mock_conf.proxyRegion = False
+        mock_conf.cnOnly = False
         mock_conf_cls.return_value = mock_conf
 
         proxy = Proxy("1.2.3.4:8080", source="test")
@@ -60,6 +61,7 @@ class TestDoValidator:
 
         mock_conf = MagicMock()
         mock_conf.proxyRegion = False
+        mock_conf.cnOnly = False
 
         proxy = Proxy("1.2.3.4:8080", source="test")
         proxy.fail_count = 0
@@ -82,6 +84,7 @@ class TestDoValidator:
 
         mock_conf = MagicMock()
         mock_conf.proxyRegion = False
+        mock_conf.cnOnly = False
 
         proxy = Proxy("1.2.3.4:8080", source="test")
 
@@ -99,6 +102,7 @@ class TestDoValidator:
 
         mock_conf = MagicMock()
         mock_conf.proxyRegion = False
+        mock_conf.cnOnly = False
 
         proxy = Proxy("1.2.3.4:8080", source="test")
         proxy.fail_count = 0
@@ -118,6 +122,7 @@ class TestDoValidator:
 
         mock_conf = MagicMock()
         mock_conf.proxyRegion = False
+        mock_conf.cnOnly = False
 
         proxy = Proxy("1.2.3.4:8080", source="test")
         proxy.fail_count = 3
@@ -127,16 +132,41 @@ class TestDoValidator:
 
         assert result.fail_count == 2
 
-    @patch("helper.check.DoValidator.regionGetter", return_value="US")
+    @patch("helper.check.DoValidator.regionGetter", return_value="CN")
     @patch("helper.check.ConfigHandler")
     @patch("helper.check.ProxyValidator")
     def test_validator_raw_sets_region(self, mock_pv_cls, mock_conf_cls, mock_region):
-        """work_type='raw' + proxyRegion=True -> regionGetter 被调用"""
+        """work_type='raw' + proxyRegion=True -> 先查 region, CN 继续验活"""
         mock_pv_cls.http_validator = [MagicMock(return_value=True)]
         mock_pv_cls.https_validator = [MagicMock(return_value=True)]
 
         mock_conf = MagicMock()
         mock_conf.proxyRegion = True
+        mock_conf.cnOnly = True
+        mock_conf.cnOnly = True
+
+        proxy = Proxy("1.2.3.4:8080", source="test")
+
+        with patch.object(DoValidator, "conf", mock_conf):
+            result = DoValidator.validator(proxy, "raw")
+
+        assert result.region == "CN"
+        assert result.last_status is True
+        mock_region.assert_called_once_with(proxy)
+
+    @patch("helper.check.DoValidator.regionGetter", return_value="US")
+    @patch("helper.check.ProxyValidator")
+    def test_validator_raw_foreign_skips_validation(self, mock_pv_cls, mock_region):
+        """非 CN -> 验活前直接判 fail, 不调用 HTTP/HTTPS 校验, 不拉黑"""
+        http_validator = MagicMock(return_value=True)
+        https_validator = MagicMock(return_value=True)
+        mock_pv_cls.http_validator = [http_validator]
+        mock_pv_cls.https_validator = [https_validator]
+
+        mock_conf = MagicMock()
+        mock_conf.proxyRegion = True
+        mock_conf.cnOnly = True
+        mock_conf.cnOnly = True
 
         proxy = Proxy("1.2.3.4:8080", source="test")
 
@@ -144,7 +174,33 @@ class TestDoValidator:
             result = DoValidator.validator(proxy, "raw")
 
         assert result.region == "US"
-        mock_region.assert_called_once_with(proxy)
+        assert result.last_status is False
+        assert result.foreign_flag is True
+        http_validator.assert_not_called()
+        https_validator.assert_not_called()
+
+    @patch("helper.check.DoValidator.regionGetter", return_value="US")
+    @patch("helper.check.ProxyValidator")
+    def test_validator_cn_only_off_does_not_filter(self, mock_pv_cls, mock_region):
+        """CN_ONLY 关闭 -> 不查地区、不拦截, 正常验活"""
+        http_validator = MagicMock(return_value=True)
+        mock_pv_cls.http_validator = [http_validator]
+        mock_pv_cls.https_validator = [MagicMock(return_value=True)]
+
+        mock_conf = MagicMock()
+        mock_conf.proxyRegion = True
+        mock_conf.cnOnly = True
+        mock_conf.cnOnly = False
+
+        proxy = Proxy("1.2.3.4:8080", source="test")
+
+        with patch.object(DoValidator, "conf", mock_conf):
+            result = DoValidator.validator(proxy, "raw")
+
+        assert result.last_status is True
+        assert not hasattr(result, "foreign_flag")
+        http_validator.assert_called_once_with("1.2.3.4:8080")
+        mock_region.assert_not_called()
 
     @patch("helper.check.DoValidator.regionGetter")
     @patch("helper.check.ConfigHandler")
@@ -156,6 +212,7 @@ class TestDoValidator:
 
         mock_conf = MagicMock()
         mock_conf.proxyRegion = True
+        mock_conf.cnOnly = True
 
         proxy = Proxy("1.2.3.4:8080", source="test")
 
@@ -266,29 +323,18 @@ class TestFlushStats:
 
 
 class TestRegionGetter:
-    """DoValidator.regionGetter 测试"""
+    """DoValidator.regionGetter 测试(委托 helper.regionHelper.getRegion)"""
 
-    @patch("helper.check.WebRequest")
-    def test_success_returns_country_code(self, mock_wr_cls):
-        """正常返回 -> country_code"""
-        mock_wr = MagicMock()
-        mock_wr.get.return_value.json = {"country_code": "CN"}
-        mock_wr_cls.return_value = mock_wr
-
+    @patch("helper.check.getRegion", return_value="CN")
+    def test_success_returns_country_code(self, mock_get_region):
         proxy = Proxy("1.2.3.4:8080")
-        result = DoValidator.regionGetter(proxy)
-        assert result == "CN"
+        assert DoValidator.regionGetter(proxy) == "CN"
+        mock_get_region.assert_called_once_with("1.2.3.4")
 
-    @patch("helper.check.WebRequest")
-    def test_exception_returns_error(self, mock_wr_cls):
-        """异常 -> 'error'"""
-        mock_wr = MagicMock()
-        mock_wr.get.side_effect = Exception("timeout")
-        mock_wr_cls.return_value = mock_wr
-
+    @patch("helper.check.getRegion", return_value="error")
+    def test_exception_returns_error(self, mock_get_region):
         proxy = Proxy("1.2.3.4:8080")
-        result = DoValidator.regionGetter(proxy)
-        assert result == "error"
+        assert DoValidator.regionGetter(proxy) == "error"
 
 
 def _make_checker(work_type, proxy_handler, conf=None):
@@ -409,6 +455,59 @@ class TestThreadCheckerIfRaw:
         mock_ph.put.assert_not_called()
         mock_bl.add.assert_called_once_with("1.2.3.4:8080", fake=True)
 
+    def test_ifraw_foreign_not_put_and_not_blacklisted(self):
+        """region 非 CN -> 不入池, 不计入可用数, 但不拉黑"""
+        mock_ph = MagicMock()
+        mock_ph.exists.return_value = False
+
+        proxy = Proxy("1.2.3.4:8080", source="ip89", region="US")
+        proxy.last_status = False
+        proxy.foreign_flag = True
+
+        checker = _make_checker("raw", mock_ph)
+        with patch("helper.check.fail_blacklist") as mock_bl, \
+             patch("helper.check.source_stat") as mock_stat:
+            checker._ThreadChecker__ifRaw(proxy)
+        mock_ph.put.assert_not_called()
+        mock_stat.recordValid.assert_not_called()
+        mock_bl.add.assert_not_called()
+
+    def test_ifraw_cn_gets_put(self):
+        """region == CN -> 正常入池"""
+        mock_ph = MagicMock()
+        mock_ph.exists.return_value = False
+
+        proxy = Proxy("1.2.3.4:8080", source="ip89", region="CN")
+        proxy.last_status = True
+
+        checker = _make_checker("raw", mock_ph)
+        checker._ThreadChecker__ifRaw(proxy)
+        mock_ph.put.assert_called_once_with(proxy)
+
+    def test_ifraw_unknown_region_not_filtered(self):
+        """region 为空或 error 无法判定, 不拦截"""
+        mock_ph = MagicMock()
+        mock_ph.exists.return_value = False
+
+        for region in ("", "error"):
+            proxy = Proxy("1.2.3.4:8080", source="ip89", region=region)
+            proxy.last_status = True
+            checker = _make_checker("raw", mock_ph)
+            checker._ThreadChecker__ifRaw(proxy)
+        assert mock_ph.put.call_count == 2
+
+    def test_ifraw_region_case_insensitive(self):
+        """region 小写 cn 也应视为境内"""
+        mock_ph = MagicMock()
+        mock_ph.exists.return_value = False
+
+        proxy = Proxy("1.2.3.4:8080", source="ip89", region="cn")
+        proxy.last_status = True
+
+        checker = _make_checker("raw", mock_ph)
+        checker._ThreadChecker__ifRaw(proxy)
+        mock_ph.put.assert_called_once_with(proxy)
+
 
 class TestThreadCheckerIfUse:
     """_ThreadChecker.__ifUse 测试"""
@@ -472,3 +571,44 @@ class TestThreadCheckerIfUse:
         mock_bl.add.assert_not_called()
         mock_ph.put.assert_called_once_with(proxy)
         mock_ph.delete.assert_not_called()
+
+
+class TestCNOnlySwitch:
+    """CN_ONLY 开关测试"""
+
+    @patch("helper.check.DoValidator.regionGetter", return_value="US")
+    @patch("helper.check.ProxyValidator")
+    def test_cn_only_off_skips_region_check(self, mock_pv_cls, mock_region):
+        """CN_ONLY 关闭 -> 不查地区, 直接正常验活"""
+        http_validator = MagicMock(return_value=True)
+        mock_pv_cls.http_validator = [http_validator]
+        mock_pv_cls.https_validator = [MagicMock(return_value=True)]
+        http_validator.return_value = True
+
+        mock_conf = MagicMock()
+        mock_conf.proxyRegion = True
+        mock_conf.cnOnly = False
+
+        proxy = Proxy("1.2.3.4:8080", source="test")
+        with patch.object(DoValidator, "conf", mock_conf):
+            result = DoValidator.validator(proxy, "raw")
+
+        mock_region.assert_not_called()
+        assert result.last_status is True
+
+    @patch("helper.check.DoValidator.regionGetter", return_value="US")
+    @patch("helper.check.ProxyValidator")
+    def test_cn_only_on_blocks_foreign(self, mock_pv_cls, mock_region):
+        mock_pv_cls.http_validator = [MagicMock(return_value=True)]
+        mock_pv_cls.https_validator = [MagicMock(return_value=True)]
+
+        mock_conf = MagicMock()
+        mock_conf.proxyRegion = True
+        mock_conf.cnOnly = True
+
+        proxy = Proxy("1.2.3.4:8080", source="test")
+        with patch.object(DoValidator, "conf", mock_conf):
+            result = DoValidator.validator(proxy, "raw")
+
+        assert result.last_status is False
+        assert result.foreign_flag is True

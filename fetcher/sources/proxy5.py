@@ -31,7 +31,7 @@ class Proxy5Fetcher(BaseFetcher):
 
     name = "proxy5"
     url = "https://proxy5.net/cn/free-proxy"
-    enabled = False
+    enabled = True
 
     _ip_pattern = re.compile(r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$')
 

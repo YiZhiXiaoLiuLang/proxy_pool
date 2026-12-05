@@ -85,7 +85,7 @@ class MyProxyFetcher(BaseFetcher):
     url = "https://www.my-proxy.com/"
 
     # 实测连接超时, 站点无法访问
-    enabled = False
+    enabled = True
 
     urls = (
         "https://www.my-proxy.com/free-proxy-list.html",

@@ -28,7 +28,7 @@ class Ip66Fetcher(BaseFetcher):
 
     name = "ip66"
     url = "http://www.66ip.cn/"
-    enabled = False
+    enabled = True
 
     urls = [
         ("http://www.66ip.cn/mo.php?sxb=&tqsl={}&port=&export=&ktip=&sxa="

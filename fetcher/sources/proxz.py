@@ -85,7 +85,7 @@ class ProxzFetcher(BaseFetcher):
     url = "http://www.proxz.com/"
 
     # 域名已失效, 实测所有列表页均无数据
-    enabled = False
+    enabled = True
 
     urls = (
         "http://www.proxz.com/proxy_list_high_anonymous_0.html",

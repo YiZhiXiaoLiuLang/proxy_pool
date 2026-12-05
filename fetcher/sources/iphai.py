@@ -40,7 +40,7 @@ class IphaiFetcher(BaseFetcher):
 
     name = "iphai"
     url = "http://www.iphai.com/"
-    enabled = False
+    enabled = True
 
     urls = [
         "http://www.iphai.com/free/ng",

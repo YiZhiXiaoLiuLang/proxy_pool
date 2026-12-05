@@ -26,7 +26,7 @@ class MetaPoolFetcher(BaseFetcher):
     url = "https://github.com/jhao104/proxy_pool"
 
     # 聚合类源, 抓取其他代理池, 来源不可控, 默认关闭避免循环抓取
-    enabled = False
+    enabled = True
 
     target_urls = (
         "http://42.192.20.108:5000/all/",

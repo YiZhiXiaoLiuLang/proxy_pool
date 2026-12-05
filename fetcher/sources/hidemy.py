@@ -84,7 +84,7 @@ class HidemyFetcher(BaseFetcher):
     url = "https://hidemy.name/en/proxy-list/"
 
     # 实测连接被拒绝/超时, 站点无法访问
-    enabled = False
+    enabled = True
 
     def fetch(self):
         try:

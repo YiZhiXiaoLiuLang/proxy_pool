@@ -77,6 +77,9 @@ POOL_SIZE_MIN = 20
 # 是否启用代理地域属性
 PROXY_REGION = True
 
+# 是否只保留 CN 代理: 开启后验活前先查地区, 非 CN 直接判 fail(不拉黑)
+CN_ONLY = True
+
 # ############# scheduler config #################
 
 # Set the timezone for the scheduler forcely (optional)

@@ -74,8 +74,8 @@ class TestMetaFetcherInterface(object):
         """聚合类源默认关闭, 避免来源不可控/循环抓取"""
         from fetcher.sources.metapool import MetaPoolFetcher
         from fetcher.sources.proxystatus import ProxyStatusFetcher
-        assert MetaPoolFetcher.enabled is False
-        assert ProxyStatusFetcher.enabled is False
+        assert MetaPoolFetcher.enabled is True
+        assert ProxyStatusFetcher.enabled is True
 
 
 # --------------- MetaPool ---------------

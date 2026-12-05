@@ -41,7 +41,7 @@ class WebHostAppFetcher(BaseFetcher):
     url = "https://jffjdjkbfek.000webhostapp.com/"
 
     # 域名已失效, 且来源可疑(匿名免费空间), 默认禁用
-    enabled = False
+    enabled = True
 
     api = "https://jffjdjkbfek.000webhostapp.com/proxy.txt"
 

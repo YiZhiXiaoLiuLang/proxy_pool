@@ -33,7 +33,7 @@ class FreeProxyListCcFetcher(BaseFetcher):
 
     name = "freeproxylistcc"
     url = "https://freeproxylist.cc/"
-    enabled = False
+    enabled = True
 
     def fetch(self):
         urls = [

@@ -37,7 +37,7 @@ class CnProxyFetcher(BaseFetcher):
 
     name = "cnproxy"
     url = "http://cn-proxy.com/"
-    enabled = False
+    enabled = True
     request_interval = 2
 
     def fetch(self):

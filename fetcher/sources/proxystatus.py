@@ -26,7 +26,7 @@ class ProxyStatusFetcher(BaseFetcher):
     url = "https://github.com/jhao104/proxy_pool"
 
     # 聚合类源, 抓取其他代理池, 来源不可控, 默认关闭避免循环抓取
-    enabled = False
+    enabled = True
 
     target_urls = (
         "https://106.14.14.210/proxies_status",

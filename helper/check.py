@@ -28,6 +28,7 @@ from helper.sourceStat import source_stat
 from helper.speedStat import speed_stat
 from handler.proxyHandler import ProxyHandler
 from handler.configHandler import ConfigHandler
+from helper.regionHelper import getRegion
 from helper.blacklist import fail_blacklist, FAIL_EXPIRE_TIME
 
 # 统计落库间隔(秒): 大批量验证时长时间才有整轮结束, 期间也要能查到数据
@@ -49,6 +50,18 @@ class DoValidator(object):
         Returns:
             Proxy Object
         """
+        # 验活前先查地区: CN_ONLY 开启时, 非 CN 直接判 fail, 不消耗验活、也不拉黑
+        if work_type == "raw" and cls.conf.cnOnly:
+            proxy.region = cls.regionGetter(proxy)
+            if cls.isForeign(proxy):
+                proxy.check_count += 1
+                proxy.last_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                proxy.last_status = False
+                proxy.fail_count += 1
+                proxy.fake_flag = False
+                proxy.foreign_flag = True
+                return proxy
+
         http_r = cls.httpValidator(proxy)
         https_r = False if http_r is not True else cls.httpsValidator(proxy)
 
@@ -59,13 +72,19 @@ class DoValidator(object):
             if proxy.fail_count > 0:
                 proxy.fail_count -= 1
             proxy.https = True if https_r else False
-            if work_type == "raw":
-                proxy.region = cls.regionGetter(proxy) if cls.conf.proxyRegion else ""
         else:
             proxy.fail_count += 1
         # 伪造标记(瞬态属性, 不入库): 响应可达但内容不符, 供黑名单区分拉黑时长
         proxy.fake_flag = (http_r == "FAKE")
         return proxy
+
+    @staticmethod
+    def isForeign(proxy):
+        """region 非 CN 视为境外; region 为空或 error 时无法判定, 不拦截"""
+        region = (getattr(proxy, "region", "") or "").strip().upper()
+        if not region or region == "ERROR":
+            return False
+        return region != "CN"
 
     @classmethod
     def httpValidator(cls, proxy):
@@ -93,12 +112,8 @@ class DoValidator(object):
 
     @classmethod
     def regionGetter(cls, proxy):
-        try:
-            url = 'https://api.ip.sb/geoip/%s' % proxy.proxy.split(':')[0]
-            r = WebRequest().get(url=url, retry_time=1, timeout=2).json
-            return r.get('country_code')
-        except:
-            return 'error'
+        """优先本地 ip2region 库, 未加载时回退 api.ip.sb"""
+        return getRegion(proxy.proxy.split(':')[0])
 
 
 class _ThreadChecker(Thread):
@@ -138,6 +153,10 @@ class _ThreadChecker(Thread):
                 self.proxy_handler.put(proxy)
             # 抓取后验证通过即计入该来源的可用数量(已存在池中同样算可用)
             source_stat.recordValid(proxy)
+        elif getattr(proxy, "foreign_flag", False):
+            # 非 CN: 验活前已被地区过滤, 直接判 fail, 不拉黑、下轮仍会重新判断
+            self.log.info('RawProxyCheck - {}: {} foreign[{}], skip'.format(
+                self.name, proxy.proxy.ljust(23), proxy.region))
         else:
             # 失败拉黑, 拉黑期内采集直接跳过: 伪造120分钟, 其他失败60分钟
             fail_blacklist.add(proxy.proxy, fake=getattr(proxy, "fake_flag", False))

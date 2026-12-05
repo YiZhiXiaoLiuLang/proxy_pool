@@ -87,6 +87,14 @@ class ConfigHandler(withMetaclass(Singleton)):
         return bool(os.getenv("PROXY_REGION", setting.PROXY_REGION))
 
     @LazyProperty
+    def cnOnly(self):
+        """是否只保留 CN 代理, 默认开启; 环境变量 CN_ONLY=false/0 可关闭"""
+        value = os.getenv("CN_ONLY", setting.CN_ONLY)
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() not in ("0", "false", "no", "off", "")
+
+    @LazyProperty
     def timezone(self):
         return os.getenv("TIMEZONE", setting.TIMEZONE)
 

@@ -27,6 +27,7 @@ class ScdnFetcher(BaseFetcher):
     """SCDN 代理接口 https://proxy.scdn.io/"""
 
     name = "scdn"
+    enabled = True
     url = "https://proxy.scdn.io/"
 
     def fetch(self):

@@ -89,14 +89,14 @@ class TestFetcherInterface(object):
 
     def test_names_are_unique_and_enabled_flags(self):
         expected = {
-            "coderbusy": False,
-            "iphai": False,
-            "xicidaili": False,
-            "data5u": False,
-            "goubanjia": False,
-            "spysone": False,
+            "coderbusy": True,
+            "iphai": True,
+            "xicidaili": True,
+            "data5u": True,
+            "goubanjia": True,
+            "spysone": True,
             "webanetlabs": True,
-            "aliveproxy": False,
+            "aliveproxy": True,
         }
         names = []
         for module_path, class_name in FETCHER_CLASSES:

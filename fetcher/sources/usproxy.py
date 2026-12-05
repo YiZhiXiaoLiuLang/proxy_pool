@@ -36,7 +36,7 @@ class UsProxyFetcher(BaseFetcher):
 
     name = "usproxy"
     url = "https://www.us-proxy.org/"
-    enabled = False
+    enabled = True
 
     def fetch(self):
         try:
