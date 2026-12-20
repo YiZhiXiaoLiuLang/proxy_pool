@@ -9,11 +9,20 @@ on:
 jobs:
 
   push_to_registry:
-    name: Push Docker image to GHCR
+    name: Push Docker image ${{ matrix.tag }} (CN_ONLY=${{ matrix.cn_only }})
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # latest 默认只保留 CN 代理; cnonly0 关闭地区过滤
+          - tag: latest
+            cn_only: '1'
+          - tag: cnonly0
+            cn_only: '0'
 
     steps:
       - name: Check out the repo
@@ -49,5 +58,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.img.outputs.name }}:latest
+          build-args: |
+            CN_ONLY=${{ matrix.cn_only }}
+          tags: ${{ steps.img.outputs.name }}:${{ matrix.tag }}
           labels: ${{ steps.meta.outputs.labels }}

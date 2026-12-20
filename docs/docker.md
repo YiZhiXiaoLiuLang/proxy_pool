@@ -12,6 +12,22 @@ docker run --env DB_CONN=redis://:password@ip:port/0 -p 5010:5010 jhao104/proxy_
 
 `DB_CONN` 环境变量会覆盖 `setting.py` 中的数据库连接配置。
 
+## CN_ONLY 镜像标签
+
+GitHub 发布的镜像提供两个默认配置：
+
+| 标签 | CN_ONLY | 说明 |
+|------|---------|------|
+| `latest` | `1` | 只保留中国大陆代理（默认） |
+| `cnonly0` | `0` | 不限制代理地区 |
+
+```console
+docker pull ghcr.io/yizhixiaoliulang/proxy_pool:latest
+docker pull ghcr.io/yizhixiaoliulang/proxy_pool:cnonly0
+```
+
+本地构建时可通过 `--build-arg CN_ONLY=0` 生成不限制地区的镜像，不传时默认 `CN_ONLY=1`；运行时仍可用 `--env CN_ONLY=0/1` 覆盖镜像默认值。
+
 ## 使用 docker-compose
 
 项目根目录下的 `docker-compose.yml` 定义了 ProxyPool 和 Redis 两个服务：

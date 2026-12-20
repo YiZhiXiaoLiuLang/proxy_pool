@@ -34,7 +34,7 @@ pytest tests/integration/ -m integration    # 需要真实 Redis
 pytest --cov=. --cov-report=term-missing    # 覆盖率
 ```
 
-所有命令都在仓库根目录执行（模块顶层互相 import，`sys.path` 依赖根目录）。没有配置 linter/formatter；CI（`.github/workflows/test.yml`）只在 py3.8–3.11 矩阵上跑 `pytest`。`tox.ini` 覆盖相同版本范围。
+所有命令都在仓库根目录执行（模块顶层互相 import，`sys.path` 依赖根目录）。没有配置 linter/formatter；CI（`.github/workflows/test.yml`）在 GitHub Actions 的 py3.10–3.11 矩阵上跑 `pytest`（Ubuntu 26.04 runner 不提供 3.8/3.9，代码仍保持 3.8 兼容）。`tox.ini` 覆盖 py3.8–3.11。
 
 ## 架构分层规则
 
