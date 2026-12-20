@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/21: 新增 FreeProxyListCc 代理源
+                   2026/12/19: 核实页面无协议/socks 列或 socks 页面, 保持仅 HTTP 采集
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -29,6 +30,9 @@ class FreeProxyListCcFetcher(BaseFetcher):
     注意: 当前实测页面返回 200, 但代理数据由 JS(/static/js/fpl20620.js)
     在浏览器端渲染, HTML 中只有表头、没有代理行, 因此暂时禁用;
     解析逻辑保留, 若站点改为服务端渲染可直接启用。
+    站点 sitemap 只有首页/servers/countries 三个地址, 表格仅含 IP、Port、
+    Code、Country、Anonymity、Https、Last Checked 列, 没有协议列、socks
+    列表页或筛选参数, 因此保持仅 HTTP 采集, 不伪造 socks 接口。
     """
 
     name = "freeproxylistcc"
@@ -46,6 +50,7 @@ class FreeProxyListCcFetcher(BaseFetcher):
                 if index:
                     sleep(5)  # 有频控, 每页之间休眠
                 r = WebRequest().get(url, timeout=10, retry_time=1)
+                # 表格没有协议/socks 列, 解析出的条目均为 HTTP 候选
                 found = re.findall(
                     r'<td>(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})</td>[\s\S]*?<td>(\d+)</td>',
                     r.text or "")

@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/05/28:
+                   2026/12/19: 新增 proxy_type 转发测试
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -137,11 +138,32 @@ class TestDbClientDelegation:
         db.client.pop.assert_called_once_with(True)
         assert result == '{"proxy": "1.2.3.4:8080"}'
 
+    def test_get_with_proxy_type(self):
+        db = self._make_client()
+        db.client.get.return_value = '{"proxy": "1.2.3.4:1080"}'
+        result = db.get(False, proxy_type="socks5")
+        db.client.get.assert_called_once_with(False, proxy_type="socks5")
+        assert result == '{"proxy": "1.2.3.4:1080"}'
+
+    def test_pop_with_proxy_type(self):
+        db = self._make_client()
+        db.client.pop.return_value = '{"proxy": "1.2.3.4:1080"}'
+        result = db.pop(False, proxy_type="socks4")
+        db.client.pop.assert_called_once_with(False, proxy_type="socks4")
+        assert result == '{"proxy": "1.2.3.4:1080"}'
+
     def test_getAll(self):
         db = self._make_client()
         db.client.getAll.return_value = []
         result = db.getAll(False)
         db.client.getAll.assert_called_once_with(False)
+        assert result == []
+
+    def test_getAll_with_proxy_type(self):
+        db = self._make_client()
+        db.client.getAll.return_value = []
+        result = db.getAll(False, proxy_type="socks5")
+        db.client.getAll.assert_called_once_with(False, proxy_type="socks5")
         assert result == []
 
     def test_clear(self):

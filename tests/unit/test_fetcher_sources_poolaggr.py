@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/22: 新增 poolaggr 聚合源测试
+                   2026/12/19: 补充 socks4/socks5 协议字段与带 scheme 文本解析测试
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -108,3 +109,110 @@ def test_uses_own_endpoint():
     assert mock_wr.return_value.get.call_args[0][0] == "http://120.132.146.118:25010/all/"
     assert mock_wr.return_value.get.call_args[1]["timeout"] == 10
     assert mock_wr.return_value.get.call_args[1]["retry_time"] == 1
+
+
+@pytest.mark.parametrize("class_name,name,url,enabled", CLASSES)
+def test_socks_fields_and_scheme_all_classes(class_name, name, url, enabled):
+    """12 个聚合源均识别 protocol/type 字段与带 scheme 条目, 且只请求 /all/"""
+    cls = _cls(class_name)
+    payload = [
+        {"proxy": "1.2.3.4:8080", "last_status": True},
+        {"ip": "2.2.2.2", "port": 1080, "protocol": "socks5"},
+        {"ip": "3.3.3.3", "port": 1080, "type": "sk4"},
+        {"ip": "4.4.4.4", "port": 1080, "protocols": ["socks5h"]},
+        {"proxy": "socks4a://5.5.5.5:1080"},
+        {"proxy": "sk5://6.6.6.6:1080"},
+        {"proxy": "http://7.7.7.7:3128"},
+        {"ip": "8.8.8.8", "port": 3128, "protocol": "https"},
+        "socks4://9.9.9.9:1080",
+    ]
+    with patch("fetcher.sources.poolaggr.WebRequest") as mock_wr:
+        mock_wr.return_value.get.return_value = _response(json_data=payload)
+        result = list(cls().fetch())
+    assert result == [
+        "1.2.3.4:8080",
+        "7.7.7.7:3128",
+        "8.8.8.8:3128",
+        "socks5://2.2.2.2:1080",
+        "socks5://4.4.4.4:1080",
+        "socks5://6.6.6.6:1080",
+        "socks4://3.3.3.3:1080",
+        "socks4://5.5.5.5:1080",
+        "socks4://9.9.9.9:1080",
+    ]
+    get = mock_wr.return_value.get
+    # 12 个源均无独立 socks 接口, 只请求原有 /all/
+    assert get.call_count == 1
+    assert get.call_args[0][0] == url + "/all/"
+    assert get.call_args[1]["timeout"] == 10
+    assert get.call_args[1]["retry_time"] == 1
+
+
+def test_combined_protocol_order_and_dedup():
+    """组合协议按 HTTP -> SOCKS5 -> SOCKS4 输出并去重, 未知协议回退 HTTP"""
+    cls = _cls("PoolAggrAli39105Fetcher")
+    payload = [
+        {"ip": "1.2.3.4", "port": 1080, "protocol": "HTTP, SOCKS4, SOCKS5"},
+        {"proxy": "1.2.3.4:1080", "protocol": "http"},
+        {"ip": "5.6.7.8", "port": 1080, "protocol": ["sk4", "sk5"]},
+        {"ip": "9.9.9.9", "port": 8080, "protocol": "unknown"},
+        {"ip": "10.0.0.1", "port": 1080, "protocol": "socks5"},
+        {"proxy": "socks4://10.0.0.1:1080", "protocol": "socks4"},
+    ]
+    with patch("fetcher.sources.poolaggr.WebRequest") as mock_wr:
+        mock_wr.return_value.get.return_value = _response(json_data=payload)
+        result = list(cls().fetch())
+    assert result == [
+        "1.2.3.4:1080",
+        "9.9.9.9:8080",
+        "socks5://1.2.3.4:1080",
+        "socks5://5.6.7.8:1080",
+        "socks5://10.0.0.1:1080",
+        "socks4://1.2.3.4:1080",
+        "socks4://5.6.7.8:1080",
+        "socks4://10.0.0.1:1080",
+    ]
+    assert len(result) == len(set(result))
+
+
+def test_text_fallback_preserves_socks_scheme():
+    """文本兜底: 带 scheme 的行规范化为 socks4:// / socks5://, http scheme 去前缀"""
+    cls = _cls("PoolAggrAli47106Fetcher")
+    text = ("1.2.3.4:8080\n"
+            "socks5://5.6.7.8:1080\n"
+            "sk4://9.9.9.9:1080\n"
+            "socks4a://10.0.0.1:1080\n"
+            "socks5h://10.0.0.2:1080\n"
+            "http://11.0.0.1:8080\n")
+    with patch("fetcher.sources.poolaggr.WebRequest") as mock_wr:
+        mock_wr.return_value.get.return_value = _response(
+            json_data={}, text=text)
+        result = list(cls().fetch())
+    assert result == [
+        "1.2.3.4:8080",
+        "11.0.0.1:8080",
+        "socks5://5.6.7.8:1080",
+        "socks5://10.0.0.2:1080",
+        "socks4://9.9.9.9:1080",
+        "socks4://10.0.0.1:1080",
+    ]
+
+
+def test_all_dead_returns_empty():
+    cls = _cls("PoolAggrAli12079Fetcher")
+    payload = [
+        {"proxy": "1.2.3.4:8080", "last_status": False},
+        {"ip": "5.6.7.8", "port": 1080, "protocol": "socks5",
+         "last_status": False},
+    ]
+    with patch("fetcher.sources.poolaggr.WebRequest") as mock_wr:
+        mock_wr.return_value.get.return_value = _response(json_data=payload)
+        assert list(cls().fetch()) == []
+
+
+def test_empty_list_returns_empty():
+    cls = _cls("PoolAggrHostPapa240Fetcher")
+    with patch("fetcher.sources.poolaggr.WebRequest") as mock_wr:
+        mock_wr.return_value.get.return_value = _response(json_data=[])
+        assert list(cls().fetch()) == []
+    assert mock_wr.return_value.get.call_count == 1

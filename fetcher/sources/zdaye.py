@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/05/31:
+                   2026/12/19: 免费列表仅 HTTP/HTTPS 代理(socks5 为付费产品), 保留原有 HTTP 采集
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -26,6 +27,8 @@ class ZdayeFetcher(BaseFetcher):
     url = "https://www.zdaye.com/dayProxy.html"
 
     def fetch(self):
+        # 免费列表表格仅包含 IP/端口及 HTTPS 支持标记, 无 socks 协议字段/页面;
+        # 站大爷 SOCKS5 为付费产品, 因此保留原有 HTTP 采集
         start_url = "https://www.zdaye.com/free/"
         html_tree = WebRequest().get(start_url, verify=False).tree
         latest_page_time = html_tree.xpath(
@@ -40,7 +43,8 @@ class ZdayeFetcher(BaseFetcher):
                 for tr in _tree.xpath("//table//tr"):
                     ip = "".join(tr.xpath("./td[1]/text()")).strip()
                     port = "".join(tr.xpath("./td[2]/text()")).strip()
-                    yield "%s:%s" % (ip, port)
+                    if ip and port:
+                        yield "%s:%s" % (ip, port)
                 next_page = _tree.xpath(
                     "//div[@class='page']/a[@title='下一页']/@href")
                 target_url = ("https://www.zdaye.com/" + next_page[0].strip()

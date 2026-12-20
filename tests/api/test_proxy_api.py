@@ -9,6 +9,9 @@
    Change Activity:
                    2026/05/28:
                    2026/08/30: 新增 /count/source 来源统计接口测试
+                   2026/12/19: 新增按代理类型过滤与类型统计测试
+                   2026/12/19: 新增响应 JSON isp 字段测试
+                   2026/12/20: 新增 isp 中文 UTF-8 直出测试
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -57,6 +60,18 @@ class TestGet:
         assert data["code"] == 0
         assert data["src"] == "no proxy"
 
+    def test_get_includes_isp(self, client, mocks):
+        proxy = Proxy("1.2.3.4:8080", source="test",
+                      isp="中国|江苏省|南京市|南京新锋信息")
+        mocks["get"].return_value = proxy
+
+        resp = client.get("/get/")
+        assert resp.get_json()["isp"] == "中国|江苏省|南京市|南京新锋信息"
+        # 原始 JSON 必须是 UTF-8 中文, 不能是 \u4e2d\u56fd 这类 ASCII 转义
+        body = resp.get_data(as_text=True)
+        assert "中国|江苏省|南京市|南京新锋信息" in body
+        assert "\\u4e2d" not in body
+
     def test_get_https_filter(self, client, mocks):
         proxy = Proxy("5.6.7.8:443", source="test", https=True)
         mocks["get"].return_value = proxy
@@ -72,6 +87,42 @@ class TestGet:
 
         client.get("/get/")
         mocks["get"].assert_called_with(False)
+
+    @pytest.mark.parametrize("query,expected_type", [
+        ("http", "http"),
+        ("socks4", "socks4"),
+        ("sk4", "socks4"),
+        ("socks5", "socks5"),
+        ("sk5", "socks5"),
+        ("socks5h", "socks5"),
+        ("SOCKS5", "socks5"),
+    ])
+    def test_get_type_filter(self, client, mocks, query, expected_type):
+        proxy = Proxy("1.2.3.4:1080", source="test", type=expected_type)
+        mocks["get"].return_value = proxy
+
+        resp = client.get("/get/?type=%s" % query)
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert data["proxy"] == "1.2.3.4:1080"
+        assert data["type"] == expected_type
+        mocks["get"].assert_called_once_with(False, proxy_type=expected_type)
+
+    def test_get_invalid_type_returns_no_proxy(self, client, mocks):
+        mocks["get"].return_value = Proxy("1.2.3.4:8080", source="test")
+
+        resp = client.get("/get/?type=ftp")
+        assert resp.status_code == 200
+        assert resp.get_json() == {"code": 0, "src": "no proxy"}
+        mocks["get"].assert_not_called()
+
+    def test_get_https_legacy_case_insensitive(self, client, mocks):
+        proxy = Proxy("5.6.7.8:443", source="test", https=True)
+        mocks["get"].return_value = proxy
+
+        resp = client.get("/get/?type=HTTPS")
+        assert resp.get_json()["type"] == "https"
+        mocks["get"].assert_called_once_with(True)
 
 
 class TestPop:
@@ -92,6 +143,23 @@ class TestPop:
         data = resp.get_json()
         assert data["code"] == 0
 
+    def test_pop_type_filter(self, client, mocks):
+        proxy = Proxy("1.2.3.4:1080", source="test", type="socks5")
+        mocks["pop"].return_value = proxy
+
+        resp = client.get("/pop/?type=sk5")
+        data = resp.get_json()
+        assert data["proxy"] == "1.2.3.4:1080"
+        assert data["type"] == "socks5"
+        mocks["pop"].assert_called_once_with(False, proxy_type="socks5")
+
+    def test_pop_invalid_type_returns_no_proxy(self, client, mocks):
+        mocks["pop"].return_value = Proxy("1.2.3.4:8080", source="test")
+
+        resp = client.get("/pop/?type=ftp")
+        assert resp.get_json() == {"code": 0, "src": "no proxy"}
+        mocks["pop"].assert_not_called()
+
 
 class TestAll:
 
@@ -108,6 +176,18 @@ class TestAll:
         assert len(data) == 2
         assert data[0]["proxy"] == "1.2.3.4:8080"
         assert data[1]["proxy"] == "5.6.7.8:443"
+        assert data[0]["isp"] == ""
+
+    def test_all_includes_isp(self, client, mocks):
+        mocks["getAll"].return_value = [
+            Proxy("1.2.3.4:8080", source="test",
+                  isp="中国|江苏省|南京市|南京新锋信息")]
+
+        resp = client.get("/all/")
+        assert resp.get_json()[0]["isp"] == "中国|江苏省|南京市|南京新锋信息"
+        body = resp.get_data(as_text=True)
+        assert "中国|江苏省|南京市|南京新锋信息" in body
+        assert "\\u4e2d" not in body
 
     def test_all_empty(self, client, mocks):
         mocks["getAll"].return_value = []
@@ -115,6 +195,31 @@ class TestAll:
         resp = client.get("/all/")
         data = resp.get_json()
         assert data == []
+
+    def test_all_type_filter(self, client, mocks):
+        proxies = [Proxy("1.2.3.4:1080", source="test", type="socks4")]
+        mocks["getAll"].return_value = proxies
+
+        resp = client.get("/all/?type=sk4")
+        assert resp.status_code == 200
+        data = resp.get_json()
+        assert len(data) == 1
+        assert data[0]["type"] == "socks4"
+        mocks["getAll"].assert_called_once_with(False, proxy_type="socks4")
+
+    def test_all_https_legacy_call(self, client, mocks):
+        mocks["getAll"].return_value = []
+
+        resp = client.get("/all/?type=https")
+        assert resp.get_json() == []
+        mocks["getAll"].assert_called_once_with(True)
+
+    def test_all_invalid_type_returns_empty_list(self, client, mocks):
+        mocks["getAll"].return_value = [Proxy("1.2.3.4:8080", source="test")]
+
+        resp = client.get("/all/?type=ftp")
+        assert resp.get_json() == []
+        mocks["getAll"].assert_not_called()
 
 
 class TestDelete:
@@ -156,6 +261,21 @@ class TestCount:
         assert data["count"] == 0
         assert data["http_type"] == {}
         assert data["source"] == {}
+
+    def test_count_includes_socks_types(self, client, mocks):
+        proxies = [
+            Proxy("1.2.3.4:8080", source="test", type="http"),
+            Proxy("2.2.2.2:443", source="test", type="https"),
+            Proxy("3.3.3.3:1080", source="test", type="socks4"),
+            Proxy("4.4.4.4:1080", source="test", type="socks5"),
+        ]
+        mocks["getAll"].return_value = proxies
+
+        data = client.get("/count/").get_json()
+        assert data["count"] == 4
+        assert data["http_type"] == {"http": 1, "https": 1,
+                                     "socks4": 1, "socks5": 1}
+        assert data["source"] == {"test": 4}
 
 
 class TestCountSource:

@@ -7,8 +7,10 @@
    date：          2026/6/15
 -------------------------------------------------
      Change Activity:
-                     2026/06/15:
-                     2026/09/05: 黑名单机制测试(伪造即拉黑, 网络型失败连续满5分钟才作废)
+                   2026/06/15:
+                   2026/09/05: 黑名单机制测试(伪造即拉黑, 网络型失败连续满5分钟才作废)
+                   2026/12/19: 新增 SOCKS 校验流程/校验器 proxy_type 传参测试
+                   2026/12/19: 新增 raw 校验写入 xdb isp 信息测试
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -153,6 +155,29 @@ class TestDoValidator:
         assert result.region == "CN"
         assert result.last_status is True
         mock_region.assert_called_once_with(proxy)
+
+    @patch("helper.check.getIsp", return_value="中国|江苏省|南京市|南京新锋信息")
+    @patch("helper.check.DoValidator.regionGetter", return_value="CN")
+    @patch("helper.check.ConfigHandler")
+    @patch("helper.check.ProxyValidator")
+    def test_validator_raw_sets_isp(self, mock_pv_cls, mock_conf_cls,
+                                    mock_region, mock_isp):
+        """raw 校验时同步写入 xdb 前四段信息到 isp"""
+        mock_pv_cls.http_validator = [MagicMock(return_value=True)]
+        mock_pv_cls.https_validator = [MagicMock(return_value=True)]
+
+        mock_conf = MagicMock()
+        mock_conf.cnOnly = True
+
+        proxy = Proxy("1.2.3.4:8080", source="test")
+
+        with patch.object(DoValidator, "conf", mock_conf):
+            result = DoValidator.validator(proxy, "raw")
+
+        assert result.region == "CN"
+        assert result.isp == "中国|江苏省|南京市|南京新锋信息"
+        assert result.last_status is True
+        mock_isp.assert_called_once_with("1.2.3.4")
 
     @patch("helper.check.DoValidator.regionGetter", return_value="US")
     @patch("helper.check.ProxyValidator")
@@ -335,6 +360,19 @@ class TestRegionGetter:
     def test_exception_returns_error(self, mock_get_region):
         proxy = Proxy("1.2.3.4:8080")
         assert DoValidator.regionGetter(proxy) == "error"
+
+    @patch("helper.check.getIsp", return_value="中国|江苏省|南京市|南京新锋信息")
+    def test_isp_getter_uses_ip(self, mock_get_isp):
+        proxy = Proxy("1.2.3.4:8080")
+        assert DoValidator.ispGetter(proxy) == "中国|江苏省|南京市|南京新锋信息"
+        mock_get_isp.assert_called_once_with("1.2.3.4")
+
+    @patch("helper.check.getIsp", return_value="中国|江苏省|南京市|南京新锋信息")
+    @patch("helper.check.getRegion", return_value="CN")
+    def test_region_info_getter_returns_pair(self, mock_get_region, mock_get_isp):
+        proxy = Proxy("1.2.3.4:8080")
+        assert DoValidator.regionInfoGetter(proxy) == (
+            "CN", "中国|江苏省|南京市|南京新锋信息")
 
 
 def _make_checker(work_type, proxy_handler, conf=None):
@@ -612,3 +650,149 @@ class TestCNOnlySwitch:
 
         assert result.last_status is False
         assert result.foreign_flag is True
+
+
+class TestValidatorProxyType:
+    """代理类型感知校验流程测试"""
+
+    @pytest.mark.parametrize("input_type,expected_type", [
+        ("socks4", "socks4"),
+        ("sk4", "socks4"),
+        ("socks5", "socks5"),
+        ("sk5", "socks5"),
+    ])
+    def test_socks_keeps_type_and_skips_https(self, input_type, expected_type):
+        """SOCKS 代理只校验可用性, 保留类型且不执行 httpsValidator"""
+        seen = []
+
+        def http_validator(proxy, proxy_type="http"):
+            seen.append((proxy, proxy_type))
+            return True
+
+        https_validator = MagicMock(return_value=True)
+        with patch("helper.check.ProxyValidator") as mock_pv_cls:
+            mock_pv_cls.http_validator = [http_validator]
+            mock_pv_cls.https_validator = [https_validator]
+
+            proxy = Proxy("1.2.3.4:1080", source="test", type=input_type)
+            with patch.object(DoValidator, "conf", MagicMock(cnOnly=False)):
+                result = DoValidator.validator(proxy, "use")
+
+        assert result.type == expected_type
+        assert result.https is False
+        assert result.last_status is True
+        assert result.fail_count == 0
+        assert result.check_count == 1
+        assert seen == [("1.2.3.4:1080", expected_type)]
+        https_validator.assert_not_called()
+
+    def test_socks_http_fail_skips_https(self):
+        """SOCKS 代理可用性校验失败 -> 不计 https, fail_count+1"""
+        https_validator = MagicMock(return_value=True)
+        with patch("helper.check.ProxyValidator") as mock_pv_cls:
+            mock_pv_cls.http_validator = [MagicMock(return_value=False)]
+            mock_pv_cls.https_validator = [https_validator]
+
+            proxy = Proxy("1.2.3.4:1080", source="test", type="socks5")
+            with patch.object(DoValidator, "conf", MagicMock(cnOnly=False)):
+                result = DoValidator.validator(proxy, "use")
+
+        assert result.type == "socks5"
+        assert result.last_status is False
+        assert result.fail_count == 1
+        https_validator.assert_not_called()
+
+    def test_http_type_validators_receive_proxy_type(self):
+        """HTTP/HTTPS 类型仍执行两段校验, 协议感知校验器收到当前类型"""
+        seen = []
+
+        def http_validator(proxy, proxy_type="http"):
+            seen.append(("http", proxy, proxy_type))
+            return True
+
+        def https_validator(proxy, proxy_type="http"):
+            seen.append(("https", proxy, proxy_type))
+            return True
+
+        with patch("helper.check.ProxyValidator") as mock_pv_cls:
+            mock_pv_cls.http_validator = [http_validator]
+            mock_pv_cls.https_validator = [https_validator]
+
+            proxy = Proxy("1.2.3.4:8080", source="test", type="http")
+            with patch.object(DoValidator, "conf", MagicMock(cnOnly=False)):
+                result = DoValidator.validator(proxy, "use")
+
+        assert result.type == "https"
+        assert result.https is True
+        assert result.last_status is True
+        assert seen == [
+            ("http", "1.2.3.4:8080", "http"),
+            ("https", "1.2.3.4:8080", "http"),
+        ]
+
+    @pytest.mark.parametrize("input_type,expected_type", [
+        ("socks4", "socks4"),
+        ("socks5", "socks5"),
+    ])
+    def test_socks_raw_pass_preserves_type_for_storage(self, input_type, expected_type):
+        """raw 流程通过后仍为 SOCKS 类型, 入池不会退化成 http"""
+        mock_ph = MagicMock()
+        mock_ph.exists.return_value = False
+
+        with patch("helper.check.ProxyValidator") as mock_pv_cls:
+            mock_pv_cls.http_validator = [MagicMock(return_value=True)]
+            mock_pv_cls.https_validator = [MagicMock(return_value=True)]
+
+            proxy = Proxy("1.2.3.4:1080", source="ip89", type=input_type)
+            with patch.object(DoValidator, "conf", MagicMock(cnOnly=False)):
+                result = DoValidator.validator(proxy, "raw")
+
+            checker = _make_checker("raw", mock_ph)
+            with patch("helper.check.source_stat"):
+                checker._ThreadChecker__ifRaw(result)
+
+        assert result.type == expected_type
+        assert result.last_status is True
+        mock_ph.put.assert_called_once_with(result)
+
+
+class TestCallValidator:
+    """_callValidator 对新旧校验器签名的兼容"""
+
+    def test_legacy_one_arg_validator(self):
+        from helper.check import _callValidator
+
+        seen = []
+
+        def legacy(proxy):
+            seen.append(proxy)
+            return True
+
+        assert _callValidator(legacy, "1.2.3.4:1080", "socks5") is True
+        assert seen == ["1.2.3.4:1080"]
+
+    def test_typed_validator_receives_proxy_type(self):
+        from helper.check import _callValidator
+
+        seen = {}
+
+        def typed(proxy, proxy_type="http"):
+            seen.update(proxy=proxy, proxy_type=proxy_type)
+            return True
+
+        assert _callValidator(typed, "1.2.3.4:1080", "socks5") is True
+        assert seen == {"proxy": "1.2.3.4:1080", "proxy_type": "socks5"}
+
+    def test_signature_inspection_failure_falls_back_to_one_arg(self):
+        from helper.check import _callValidator
+
+        called = []
+
+        class LegacyCallable(object):
+            def __call__(self, proxy):
+                called.append(proxy)
+                return True
+
+        with patch("helper.check.inspect.signature", side_effect=ValueError("no sig")):
+            assert _callValidator(LegacyCallable(), "1.2.3.4:8080", "http") is True
+        assert called == ["1.2.3.4:8080"]

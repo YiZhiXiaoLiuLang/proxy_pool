@@ -69,7 +69,7 @@ tests/
 - **命令行入口** (`proxyPool.py`)：基于 click 的命令行工具，包含 `schedule` 和 `server` 两个子命令。
 
 ### 扩展代理源
-1. 在 `fetcher/sources/` 目录下新建 `.py` 文件，继承 `BaseFetcher`，声明 `name`/`url`/`enabled` 属性，实现 `fetch()` 方法 yield 出 `host:port` 字符串。
+1. 在 `fetcher/sources/` 目录下新建 `.py` 文件，继承 `BaseFetcher`，声明 `name`/`url`/`enabled` 属性，实现 `fetch()` 方法 yield 出 `host:port`（HTTP）或 `socks4://host:port` / `socks5://host:port`（SOCKS，入池时去掉 scheme）字符串。内置源已按站点实际能力补充 SOCKS 候选，纯 HTTP 源在注释中注明依据。
 2. 调度器下一轮采集自动发现并启用，无需修改配置。可用 `python proxyPool.py fetcher` 查看启用列表。
 
 ## 关键配置

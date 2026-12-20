@@ -9,6 +9,7 @@
    Change Activity:
                    2026/05/31:
                    2026/11/21: 增加 fps 免费代理页面
+                   2026/12/19: 免费页面仅 HTTP 代理(socks5 为付费产品), 保留原有 HTTP 采集
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -26,6 +27,7 @@ class KuaidailiFetcher(BaseFetcher):
     url = "https://www.kuaidaili.com"
 
     def fetch(self, page_count=1):
+        # 免费列表 inha/intr/fps 均为 HTTP 代理, 无免费 socks 页面/字段(socks5 需付费)
         url_pattern = [
             'https://www.kuaidaili.com/free/inha/{}/',
             'https://www.kuaidaili.com/free/intr/{}/',

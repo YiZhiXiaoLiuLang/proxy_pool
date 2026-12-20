@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/05/31:
+                   2026/12/19: 站点仅提供免费 HTTP 代理, 无 socks 页面/参数/字段, 保留原有 HTTP 采集
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -27,6 +28,7 @@ class IhuanFetcher(BaseFetcher):
     enabled = True
 
     def fetch(self):
+        # 小幻代理免费页面只提供 HTTP 代理(无 socks 列表、协议字段或查询参数)
         wb = WebRequest()
         session = requests.session()
         headers = wb.header

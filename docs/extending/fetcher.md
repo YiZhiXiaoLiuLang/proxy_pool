@@ -106,11 +106,26 @@ class SlowSourceFetcher(BaseFetcher):
 - 抓取时间在抓取开始前记录，因此抓取失败也会等到间隔到期后再重试，避免反复触发源站限流。
 - 若池内数量低于 `POOL_SIZE_MIN` 触发的补采，同样遵守 `interval`，不会绕过限制。
 
+### 声明代理类型
+
+默认 `fetch()` yield 的 `host:port` 会被视为 HTTP 代理。若源提供 SOCKS4/SOCKS5 代理，可在候选串前加 scheme：
+
+| yield 示例 | 入池 key | `type` |
+|------------|----------|--------|
+| `1.2.3.4:8080` | `1.2.3.4:8080` | `http`（验证支持 HTTPS 后变为 `https`） |
+| `socks4://1.2.3.4:1080` | `1.2.3.4:1080` | `socks4` |
+| `socks5://1.2.3.4:1080` | `1.2.3.4:1080` | `socks5` |
+
+- 支持别名 `sk4://`、`sk5://`、`socks5h://`；入池 key 会去掉 scheme，只存 `host:port`。
+- 同一轮采集内 key 相同的候选只保留首次出现的类型，并合并来源。
+- SOCKS 代理验证只执行 `httpValidator`（通过 `socks4://`/`socks5://` 请求，需 `PySocks`），通过后保留 SOCKS 类型，不执行 HTTPS 能力校验。
+- 内置源已按各站点实际能力采集 SOCKS 候选；只有 HTTP 数据的源会在源码注释中注明依据。新增源按上述格式 yield 即可。
+
 ### 必须实现的方法
 
 | 方法 | 说明 |
 |------|------|
-| `fetch(self)` | 生成器，yield `"host:port"` 格式字符串 |
+| `fetch(self)` | 生成器，yield `"host:port"` 字符串，或带 `socks4://`/`socks5://` 前缀的候选 |
 
 ### 共享解析工具
 

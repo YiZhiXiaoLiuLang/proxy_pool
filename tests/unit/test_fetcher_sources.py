@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/05/31:
+                   2026/12/19: 适配 socks4/socks5 采集规则并补充 mock 单测
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -135,6 +136,16 @@ class TestIp89Fetcher(object):
         assert "5.6.7.8:3128" in result
         assert result.count("1.2.3.4:8080") == 1  # yieldUniqueProxies 去重
 
+    @patch("fetcher.sources.ip89.WebRequest")
+    def test_fetch_preserves_socks_scheme(self, mock_wr):
+        from fetcher.sources.ip89 import Ip89Fetcher
+        text = "socks4://1.2.3.4:1080\nsocks5://5.6.7.8:1080\nhttp://9.9.9.9:8080"
+        mock_wr.return_value.get.return_value = _make_response(text=text)
+        result = list(Ip89Fetcher().fetch())
+        assert "socks4://1.2.3.4:1080" in result
+        assert "socks5://5.6.7.8:1080" in result
+        assert "9.9.9.9:8080" in result
+
 
 class TestDocipFetcher(object):
 
@@ -159,6 +170,58 @@ class TestGoodipsFetcher(object):
         result = list(GoodipsFetcher().fetch())
         assert "1.2.3.4:8080" in result
 
+    @staticmethod
+    def _tree(rows):
+        html = ""
+        for ip, port, protocol in rows:
+            html += ("<div class='table-list'><ul>"
+                     "<li>%s</li><li>%s</li><li>中国</li><li>高匿</li><li>%s</li>"
+                     "</ul></div>" % (ip, port, protocol))
+        return etree.HTML(html)
+
+    @patch("fetcher.sources.goodips.WebRequest")
+    def test_fetch_socks_rules(self, mock_wr):
+        from fetcher.sources.goodips import GoodipsFetcher
+        default_resp = _make_response(tree=self._tree([
+            ("1.2.3.4", "8080", "HTTP"),
+            ("2.2.2.2", "8090", "Socks5"),
+        ]))
+        socks5_resp = _make_response(tree=self._tree([("3.3.3.3", "1080", "Socks5")]))
+        socks4_resp = _make_response(tree=self._tree([("4.4.4.4", "1080", "Socks4")]))
+
+        def side_effect(url, **kwargs):
+            if "protocol=Socks4" in url:
+                return socks4_resp
+            if "protocol=Socks5" in url:
+                return socks5_resp
+            return default_resp
+
+        mock_wr.return_value.get.side_effect = side_effect
+        result = list(GoodipsFetcher().fetch())
+        assert "1.2.3.4:8080" in result
+        assert "socks5://2.2.2.2:8090" in result
+        assert "socks5://3.3.3.3:1080" in result
+        assert "socks4://4.4.4.4:1080" in result
+        assert "4.4.4.4:1080" not in result
+        urls = [c[0][0] for c in mock_wr.return_value.get.call_args_list]
+        assert len(urls) == 3
+        assert any("protocol=Socks4" in u for u in urls)
+        assert any("protocol=Socks5" in u for u in urls)
+
+    @patch("fetcher.sources.goodips.WebRequest")
+    def test_fetch_socks_error_keeps_http(self, mock_wr):
+        from fetcher.sources.goodips import GoodipsFetcher
+        default_resp = _make_response(tree=self._tree([("1.2.3.4", "8080", "HTTP")]))
+
+        def side_effect(url, **kwargs):
+            if "protocol=" in url:
+                raise RuntimeError("boom")
+            return default_resp
+
+        mock_wr.return_value.get.side_effect = side_effect
+        result = list(GoodipsFetcher().fetch())
+        assert result == ["1.2.3.4:8080"]
+
 
 class TestGeonodeFetcher(object):
 
@@ -177,6 +240,56 @@ class TestGeonodeFetcher(object):
             json_data={}, text="1.2.3.4:8080")
         result = list(GeonodeFetcher().fetch())
         assert "1.2.3.4:8080" in result
+
+    @patch("fetcher.sources.geonode.WebRequest")
+    def test_fetch_protocols_and_socks_query(self, mock_wr):
+        from fetcher.sources.geonode import GeonodeFetcher
+        http_resp = _make_response(json_data={
+            "data": [
+                {"ip": "1.2.3.4", "port": "8080", "protocols": ["http"]},
+                {"ip": "2.2.2.2", "port": "1080", "protocols": ["socks4"]},
+                {"ip": "3.3.3.3", "port": "1080", "protocols": ["http", "socks5", "socks4"]},
+            ]
+        })
+        socks_resp = _make_response(json_data={
+            "data": [
+                {"ip": "4.4.4.4", "port": "1080", "protocols": ["socks5"]},
+                {"ip": "5.5.5.5", "port": "1080", "protocols": ["sk4"]},
+            ]
+        })
+
+        def side_effect(url, **kwargs):
+            return socks_resp if "protocols=" in url else http_resp
+
+        mock_wr.return_value.get.side_effect = side_effect
+        result = list(GeonodeFetcher().fetch())
+        assert "1.2.3.4:8080" in result
+        assert "socks4://2.2.2.2:1080" in result
+        assert "socks5://3.3.3.3:1080" in result
+        assert "socks4://3.3.3.3:1080" in result
+        assert "socks5://4.4.4.4:1080" in result
+        assert "socks4://5.5.5.5:1080" in result
+        # HTTP 优先于 SOCKS5 优先于 SOCKS4
+        assert result.index("3.3.3.3:1080") < result.index("socks5://3.3.3.3:1080")
+        assert result.index("socks5://3.3.3.3:1080") < result.index("socks4://3.3.3.3:1080")
+        urls = [c[0][0] for c in mock_wr.return_value.get.call_args_list]
+        assert any("protocols=socks4,socks5" in u for u in urls)
+
+    @patch("fetcher.sources.geonode.WebRequest")
+    def test_fetch_socks_error_keeps_http(self, mock_wr):
+        from fetcher.sources.geonode import GeonodeFetcher
+        http_resp = _make_response(json_data={
+            "data": [{"ip": "1.2.3.4", "port": "8080", "protocols": ["http"]}]
+        })
+
+        def side_effect(url, **kwargs):
+            if "protocols=" in url:
+                raise RuntimeError("boom")
+            return http_resp
+
+        mock_wr.return_value.get.side_effect = side_effect
+        result = list(GeonodeFetcher().fetch())
+        assert result == ["1.2.3.4:8080"]
 
 
 class TestKuaidailiFetcher(object):
@@ -206,6 +319,48 @@ class TestFreeVPNNodeFetcher(object):
         assert "1.2.3.4:8080" in result
         assert "5.6.7.8:3128" in result
 
+    @patch("fetcher.sources.freevpnnode.WebRequest")
+    def test_fetch_socks_protocols(self, mock_wr):
+        from fetcher.sources.freevpnnode import FreeVPNNodeFetcher
+        html = (
+            "<table>"
+            "<tr><td>1.2.3.4</td><td>8080</td><td></td><td></td><td>US</td><td>http</td></tr>"
+            "<tr><td>2.2.2.2</td><td>1080</td><td></td><td></td><td>US</td><td>socks4</td></tr>"
+            "<tr><td>3.3.3.3</td><td>1080</td><td></td><td></td><td>US</td><td>socks5</td></tr>"
+            "</table>"
+        )
+        mock_wr.return_value.get.return_value = _make_response(
+            tree=etree.HTML(html), text="")
+        result = list(FreeVPNNodeFetcher().fetch())
+        assert result == [
+            "1.2.3.4:8080",
+            "socks5://3.3.3.3:1080",
+            "socks4://2.2.2.2:1080",
+        ]
+
+    @patch("fetcher.sources.freevpnnode.WebRequest")
+    def test_fetch_multi_protocol_and_text_scheme(self, mock_wr):
+        from fetcher.sources.freevpnnode import FreeVPNNodeFetcher
+        html = (
+            "<table>"
+            "<tr><td>1.2.3.4</td><td>8080</td><td></td><td></td><td>US</td>"
+            "<td>HTTP SOCKS5</td></tr>"
+            "<tr><td>2.2.2.2</td><td>1080</td><td></td><td></td><td>US</td><td>socks5</td></tr>"
+            "</table>"
+        )
+        text = "2.2.2.2:1080 socks4://4.4.4.4:1080 5.5.5.5:8080"
+        mock_wr.return_value.get.return_value = _make_response(
+            tree=etree.HTML(html), text=text)
+        result = list(FreeVPNNodeFetcher().fetch())
+        assert "1.2.3.4:8080" in result
+        assert "socks5://1.2.3.4:8080" in result
+        assert "socks5://2.2.2.2:1080" in result
+        assert "socks4://4.4.4.4:1080" in result
+        assert "5.5.5.5:8080" in result
+        # 表格已解析的 socks 行不应被文本兜底再次输出为 HTTP
+        assert "2.2.2.2:1080" not in result
+        assert result.index("1.2.3.4:8080") < result.index("socks5://1.2.3.4:8080")
+
 
 class TestScdnFetcher(object):
 
@@ -225,6 +380,68 @@ class TestScdnFetcher(object):
         mock_wr.return_value.get.return_value = _make_response(json_data=json_data)
         result = list(ScdnFetcher().fetch())
         assert "1.2.3.4:8080" in result
+
+    @staticmethod
+    def _table_row(ip, port, badges):
+        cells = '<td class="cell-ip">%s</td><td>%s</td>' % (ip, port)
+        if badges:
+            spans = " ".join(
+                "<span class='protocol-badge protocol-%s'>%s</span>" % (b.lower(), b)
+                for b in badges)
+            cells += "<td>%s</td>" % spans
+        return "<tr>%s</tr>" % cells
+
+    @patch("fetcher.sources.scdn.WebRequest")
+    def test_fetch_socks_protocols_and_queries(self, mock_wr):
+        from fetcher.sources.scdn import ScdnFetcher
+        main_resp = _make_response(json_data={"table_html": (
+            self._table_row("1.2.3.4", "8080", ["HTTP", "SOCKS5"])
+            + self._table_row("2.2.2.2", "1080", ["HTTPS", "SOCKS4", "SOCKS5"])
+            + self._table_row("3.3.3.3", "1080", ["SOCKS5"])
+        )})
+        socks5_resp = _make_response(json_data={"table_html":
+            self._table_row("4.4.4.4", "1080", ["SOCKS5"])})
+        socks4_resp = _make_response(json_data={"table_html":
+            self._table_row("5.5.5.5", "1080", ["SOCKS4"])})
+
+        def side_effect(url, **kwargs):
+            if "protocol=socks5" in url:
+                return socks5_resp
+            if "protocol=socks4" in url:
+                return socks4_resp
+            return main_resp
+
+        mock_wr.return_value.get.side_effect = side_effect
+        result = list(ScdnFetcher().fetch())
+        assert "1.2.3.4:8080" in result
+        assert "socks5://1.2.3.4:8080" in result
+        assert "2.2.2.2:1080" in result  # HTTPS 也按 HTTP 候选输出
+        assert "socks5://2.2.2.2:1080" in result
+        assert "socks4://2.2.2.2:1080" in result
+        assert "socks5://3.3.3.3:1080" in result
+        assert "3.3.3.3:1080" not in result
+        assert "socks5://4.4.4.4:1080" in result
+        assert "socks4://5.5.5.5:1080" in result
+        assert result.index("1.2.3.4:8080") < result.index("socks5://1.2.3.4:8080")
+        assert result.index("socks5://2.2.2.2:1080") < result.index("socks4://2.2.2.2:1080")
+        urls = [c[0][0] for c in mock_wr.return_value.get.call_args_list]
+        assert any("protocol=socks4" in u for u in urls)
+        assert any("protocol=socks5" in u for u in urls)
+
+    @patch("fetcher.sources.scdn.WebRequest")
+    def test_fetch_socks_error_keeps_http(self, mock_wr):
+        from fetcher.sources.scdn import ScdnFetcher
+        main_resp = _make_response(json_data={"table_html":
+            self._table_row("1.6.7.8", "8080", ["HTTP"])})
+
+        def side_effect(url, **kwargs):
+            if "protocol=socks" in url:
+                raise RuntimeError("boom")
+            return main_resp
+
+        mock_wr.return_value.get.side_effect = side_effect
+        result = list(ScdnFetcher().fetch())
+        assert result == ["1.6.7.8:8080"]
 
 
 class TestZdayeFetcher(object):
@@ -365,6 +582,54 @@ class TestProxiFlyFetcher(object):
         assert "1.2.3.4:8080" in result
         assert "9.9.9.9:8080" not in result
 
+    @patch("fetcher.sources.proxifly.WebRequest")
+    def test_fetch_socks_protocols(self, mock_wr):
+        from fetcher.sources.proxifly import ProxiFlyFetcher
+        json_data = [
+            {"proxy": "socks4://1.2.3.4:1080", "protocol": "socks4",
+             "geolocation": {"country": "CN"}},
+            {"proxy": "socks5://5.6.7.8:1080", "protocol": "socks5",
+             "geolocation": {"country": "CN"}},
+            {"proxy": "9.9.9.9:1080", "protocol": "sk5",
+             "geolocation": {"country": "CN"}},
+            {"proxy": "8.8.8.8:1080", "protocol": "socks4a",
+             "geolocation": {"country": "CN"}},
+        ]
+        mock_wr.return_value.get.return_value = _make_response(json_data=json_data)
+        result = list(ProxiFlyFetcher().fetch())
+        assert "socks4://1.2.3.4:1080" in result
+        assert "socks5://5.6.7.8:1080" in result
+        assert "socks5://9.9.9.9:1080" in result
+        assert "socks4://8.8.8.8:1080" in result
+
+    @patch("fetcher.sources.proxifly.WebRequest")
+    def test_fetch_socks_scheme_fallback_and_empty_proxy(self, mock_wr):
+        from fetcher.sources.proxifly import ProxiFlyFetcher
+        json_data = [
+            {"proxy": "socks5://7.7.7.7:1080", "geolocation": {"country": "CN"}},
+            {"proxy": "", "protocol": "socks5", "geolocation": {"country": "CN"}},
+            {"proxy": "http://2.2.2.2:8080", "protocol": "http",
+             "geolocation": {"country": "CN"}},
+        ]
+        mock_wr.return_value.get.return_value = _make_response(json_data=json_data)
+        result = list(ProxiFlyFetcher().fetch())
+        assert "socks5://7.7.7.7:1080" in result
+        assert "2.2.2.2:8080" in result
+        assert len(result) == 2
+
+    @patch("fetcher.sources.proxifly.WebRequest")
+    def test_fetch_priority_http_before_socks(self, mock_wr):
+        from fetcher.sources.proxifly import ProxiFlyFetcher
+        json_data = [
+            {"proxy": "socks5://1.2.3.4:1080", "protocol": "socks5",
+             "geolocation": {"country": "CN"}},
+            {"proxy": "1.2.3.4:1080", "protocol": "http",
+             "geolocation": {"country": "CN"}},
+        ]
+        mock_wr.return_value.get.return_value = _make_response(json_data=json_data)
+        result = list(ProxiFlyFetcher().fetch())
+        assert result.index("1.2.3.4:1080") < result.index("socks5://1.2.3.4:1080")
+
 
 class TestDaiLi66Fetcher(object):
 
@@ -419,6 +684,58 @@ class TestRoundProxiesFetcher(object):
         mock_wr.return_value.get.return_value = _make_response(json_data=None)
         result = list(RoundProxiesFetcher().fetch())
         assert result == []
+
+    @patch("fetcher.sources.roundproxies.WebRequest")
+    def test_fetch_socks_protocols_and_queries(self, mock_wr):
+        from fetcher.sources.roundproxies import RoundProxiesFetcher
+        main_resp = _make_response(json_data={"data": [
+            {"ip": "1.2.3.4", "port": "8080", "protocols": ["http"]},
+            {"ip": "2.2.2.2", "port": "1080", "protocols": ["socks4"]},
+            {"ip": "3.3.3.3", "port": "1080", "protocols": ["http", "socks5", "socks4"]},
+        ]})
+        socks5_resp = _make_response(json_data={"data": [
+            {"ip": "4.4.4.4", "port": "1080", "protocols": ["socks5"]},
+        ]})
+        socks4_resp = _make_response(json_data={"data": [
+            {"ip": "5.5.5.5", "port": "1080", "protocols": ["sk4"]},
+        ]})
+
+        def side_effect(url, **kwargs):
+            if "protocols=socks5" in url:
+                return socks5_resp
+            if "protocols=socks4" in url:
+                return socks4_resp
+            return main_resp
+
+        mock_wr.return_value.get.side_effect = side_effect
+        result = list(RoundProxiesFetcher().fetch())
+        assert "1.2.3.4:8080" in result
+        assert "socks4://2.2.2.2:1080" in result
+        assert "socks5://3.3.3.3:1080" in result
+        assert "socks4://3.3.3.3:1080" in result
+        assert "socks5://4.4.4.4:1080" in result
+        assert "socks4://5.5.5.5:1080" in result
+        assert result.index("3.3.3.3:1080") < result.index("socks5://3.3.3.3:1080")
+        assert result.index("socks5://3.3.3.3:1080") < result.index("socks4://3.3.3.3:1080")
+        urls = [c[0][0] for c in mock_wr.return_value.get.call_args_list]
+        assert any("protocols=socks4" in u for u in urls)
+        assert any("protocols=socks5" in u for u in urls)
+
+    @patch("fetcher.sources.roundproxies.WebRequest")
+    def test_fetch_socks_error_keeps_http(self, mock_wr):
+        from fetcher.sources.roundproxies import RoundProxiesFetcher
+        main_resp = _make_response(json_data={"data": [
+            {"ip": "1.2.3.4", "port": "8080", "protocols": ["http"]},
+        ]})
+
+        def side_effect(url, **kwargs):
+            if "protocols=" in url:
+                raise RuntimeError("boom")
+            return main_resp
+
+        mock_wr.return_value.get.side_effect = side_effect
+        result = list(RoundProxiesFetcher().fetch())
+        assert result == ["1.2.3.4:8080"]
 
 
 class TestZdopenFetcher(object):
@@ -483,17 +800,36 @@ class TestZdopenFetcher(object):
 
     @patch("fetcher.sources.zdopen.sleep", return_value=None)
     @patch("fetcher.sources.zdopen.WebRequest")
-    def test_fetch_filters_non_http(self, mock_wr, mock_sleep):
-        """socks 代理池内无法验证, 应被过滤"""
+    def test_fetch_socks_protocols(self, mock_wr, mock_sleep):
+        """socks4/socks5 代理按协议输出带 scheme 的候选"""
         from fetcher.sources.zdopen import ZdopenFetcher
         mock_wr.return_value.get.return_value = _make_response(
             json_data=self._ok([
                 {"ip": "1.2.3.4", "port": 8080, "protocol": "http"},
+                {"ip": "9.9.9.8", "port": 1080, "protocol": "socks4"},
                 {"ip": "9.9.9.9", "port": 1080, "protocol": "socks5"},
             ]))
         result = list(ZdopenFetcher().fetch())
         assert "1.2.3.4:8080" in result
+        assert "socks4://9.9.9.8:1080" in result
+        assert "socks5://9.9.9.9:1080" in result
         assert "9.9.9.9:1080" not in result
+
+    @patch("fetcher.sources.zdopen.sleep", return_value=None)
+    @patch("fetcher.sources.zdopen.WebRequest")
+    def test_fetch_socks_alias(self, mock_wr, mock_sleep):
+        """sk4/sk5/socks4a/socks5h 等别名归一化"""
+        from fetcher.sources.zdopen import ZdopenFetcher
+        mock_wr.return_value.get.return_value = _make_response(
+            json_data=self._ok([
+                {"ip": "1.2.3.4", "port": 1080, "protocol": "sk5"},
+                {"ip": "2.2.2.2", "port": 1080, "protocol": "socks4a"},
+                {"ip": "3.3.3.3", "port": 1080, "protocol": "socks5h"},
+            ]))
+        result = list(ZdopenFetcher().fetch())
+        assert "socks5://1.2.3.4:1080" in result
+        assert "socks4://2.2.2.2:1080" in result
+        assert "socks5://3.3.3.3:1080" in result
 
     @patch("fetcher.sources.zdopen.sleep", return_value=None)
     @patch("fetcher.sources.zdopen.WebRequest")

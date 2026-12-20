@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/21: 新增 api 组代理源测试
+                   2026/12/19: 补充 socks4/socks5 采集规则与异常隔离测试
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -31,9 +32,21 @@ def _make_response(text="", tree=None, json_data=None):
     return resp
 
 
+def _side_effect_by_url(mapping):
+    """按请求 URL 构造 mock get(): 映射值为异常时抛出, 否则作为 text 返回"""
+    def _get(url, *args, **kwargs):
+        value = mapping.get(url, "")
+        if isinstance(value, Exception):
+            raise value
+        return _make_response(text=value)
+    return _get
+
+
 def _assert_valid_proxies(proxies):
-    """验证所有 proxy 符合 ip:port 格式且为 str"""
-    pattern = re.compile(r'^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d{2,5}$')
+    """验证所有 proxy 符合可选的 socks4/socks5:// 前缀 + ip:port 格式且为 str"""
+    pattern = re.compile(
+        r'^(?:(?:socks4|socks5)://)?'
+        r'\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d{2,5}$')
     for p in proxies:
         assert isinstance(p, str), "proxy should be str: %r" % (p,)
         assert pattern.match(p), "Invalid proxy format: %s" % p
@@ -108,6 +121,7 @@ class TestParserppFetcher(object):
         assert "1.2.3.4:8080" in result
         assert "5.6.7.8:3128" in result
         assert "9.9.9.9:1080" not in result
+        assert "socks5://9.9.9.9:1080" in result
         _assert_valid_proxies(result)
 
     @patch("fetcher.sources.parserpp.WebRequest")
@@ -125,6 +139,32 @@ class TestParserppFetcher(object):
         assert "1.2.3.4:8080" in result
         assert "5.6.7.8:3128" in result
         assert "9.9.9.9:1080" not in result
+        assert "socks4://9.9.9.9:1080" in result
+        _assert_valid_proxies(result)
+
+    @patch("fetcher.sources.parserpp.WebRequest")
+    def test_fetch_socks_aliases_and_combined_order(self, mock_wr):
+        """支持 socks 别名; 组合协议按 HTTP -> SOCKS5 -> SOCKS4 输出"""
+        from fetcher.sources.parserpp import ParserppFetcher
+        json_data = {"all": [
+            {"host": "1.1.1.1", "port": 1080, "protocol": "sk4"},
+            {"host": "2.2.2.2", "port": 1080, "type": "socks4a"},
+            {"host": "3.3.3.3", "port": 1080, "protocol": "sk5"},
+            {"host": "4.4.4.4", "port": 1080, "type": "socks5h"},
+            {"host": "5.5.5.5", "port": 1080,
+             "protocol": "Http, Socks4, Socks5"},
+        ]}
+        mock_wr.return_value.get.return_value = _make_response(json_data=json_data)
+        result = list(ParserppFetcher().fetch())
+        assert result == [
+            "socks4://1.1.1.1:1080",
+            "socks4://2.2.2.2:1080",
+            "socks5://3.3.3.3:1080",
+            "socks5://4.4.4.4:1080",
+            "5.5.5.5:1080",
+            "socks5://5.5.5.5:1080",
+            "socks4://5.5.5.5:1080",
+        ]
         _assert_valid_proxies(result)
 
     @patch("fetcher.sources.parserpp.WebRequest")
@@ -193,7 +233,36 @@ class TestCharlesPikachuFetcher(object):
         result = list(CharlesPikachuFetcher().fetch())
         assert "1.2.3.4:8080" in result
         assert "9.9.9.9:1080" not in result
+        assert "socks5://9.9.9.9:1080" in result
         assert "8.8.8.8:1081" not in result
+        assert result.index("socks5://8.8.8.8:1081") < \
+            result.index("socks4://8.8.8.8:1081")
+        _assert_valid_proxies(result)
+
+    @patch("fetcher.sources.charlespikachu.WebRequest")
+    def test_fetch_socks_aliases_and_combined_order(self, mock_wr):
+        """支持 socks 别名; 组合协议按 HTTP -> SOCKS5 -> SOCKS4 输出"""
+        from fetcher.sources.charlespikachu import CharlesPikachuFetcher
+        json_data = {"data": [
+            {"ip": "1.2.3.4", "port": 8080,
+             "protocol": "Http, Socks4, Socks5"},
+            {"ip": "5.6.7.8", "port": 1080, "protocol": "sk4"},
+            {"ip": "6.7.8.9", "port": 1080, "protocol": "socks4a"},
+            {"ip": "7.8.9.10", "port": 1080, "protocol": "sk5"},
+            {"ip": "8.9.10.11", "port": 1080, "protocol": "socks5h"},
+        ]}
+        mock_wr.return_value.get.return_value = _make_response(json_data=json_data)
+        result = list(CharlesPikachuFetcher().fetch())
+        assert result == [
+            "1.2.3.4:8080",
+            "socks5://1.2.3.4:8080",
+            "socks4://1.2.3.4:8080",
+            "socks4://5.6.7.8:1080",
+            "socks4://6.7.8.9:1080",
+            "socks5://7.8.9.10:1080",
+            "socks5://8.9.10.11:1080",
+        ]
+        _assert_valid_proxies(result)
 
     @patch("fetcher.sources.charlespikachu.WebRequest")
     def test_fetch_dedup(self, mock_wr):
@@ -226,20 +295,115 @@ class TestProxyScrapeFetcher(object):
     @patch("fetcher.sources.proxyscrape.WebRequest")
     def test_fetch(self, mock_wr):
         from fetcher.sources.proxyscrape import ProxyScrapeFetcher
-        text = "1.2.3.4:8080\n5.6.7.8:3128\n\n"
-        mock_wr.return_value.get.return_value = _make_response(text=text)
+        mapping = {
+            ProxyScrapeFetcher.api: "1.2.3.4:8080\n5.6.7.8:3128\n\n",
+            ProxyScrapeFetcher.socks5_api: "",
+            ProxyScrapeFetcher.socks4_api: "",
+        }
+        mock_wr.return_value.get.side_effect = _side_effect_by_url(mapping)
         result = list(ProxyScrapeFetcher().fetch())
-        assert "1.2.3.4:8080" in result
-        assert "5.6.7.8:3128" in result
+        assert result == ["1.2.3.4:8080", "5.6.7.8:3128"]
         _assert_valid_proxies(result)
 
     @patch("fetcher.sources.proxyscrape.WebRequest")
     def test_fetch_dedup(self, mock_wr):
         from fetcher.sources.proxyscrape import ProxyScrapeFetcher
-        text = "1.2.3.4:8080\n1.2.3.4:8080\n"
-        mock_wr.return_value.get.return_value = _make_response(text=text)
+        mapping = {
+            ProxyScrapeFetcher.api: "1.2.3.4:8080\n1.2.3.4:8080\n",
+            ProxyScrapeFetcher.socks5_api: "",
+            ProxyScrapeFetcher.socks4_api: "",
+        }
+        mock_wr.return_value.get.side_effect = _side_effect_by_url(mapping)
         result = list(ProxyScrapeFetcher().fetch())
         assert result.count("1.2.3.4:8080") == 1
+
+    @patch("fetcher.sources.proxyscrape.WebRequest")
+    def test_fetch_socks_types_and_urls(self, mock_wr):
+        """HTTP -> SOCKS5 -> SOCKS4 三个 protocol 查询参数分别采集"""
+        from fetcher.sources.proxyscrape import ProxyScrapeFetcher
+        mapping = {
+            ProxyScrapeFetcher.api: "1.2.3.4:8080\n",
+            ProxyScrapeFetcher.socks5_api: "5.6.7.8:1080\n",
+            ProxyScrapeFetcher.socks4_api: "9.9.9.9:1080\n",
+        }
+        mock_wr.return_value.get.side_effect = _side_effect_by_url(mapping)
+        result = list(ProxyScrapeFetcher().fetch())
+        assert result == [
+            "1.2.3.4:8080",
+            "socks5://5.6.7.8:1080",
+            "socks4://9.9.9.9:1080",
+        ]
+        calls = mock_wr.return_value.get.call_args_list
+        urls = [call[0][0] for call in calls]
+        assert urls == [
+            ProxyScrapeFetcher.api,
+            ProxyScrapeFetcher.socks5_api,
+            ProxyScrapeFetcher.socks4_api,
+        ]
+        assert "protocol=http" in urls[0]
+        assert "protocol=socks5" in urls[1]
+        assert "protocol=socks4" in urls[2]
+        for call in calls:
+            assert call[1].get("timeout") == 10
+            assert call[1].get("retry_time") == 1
+        _assert_valid_proxies(result)
+
+    @patch("fetcher.sources.proxyscrape.WebRequest")
+    def test_fetch_socks_dedup_first_seen_order(self, mock_wr):
+        """同一 ip:port 先到先得: HTTP 优先, 其次 SOCKS5, 最后 SOCKS4"""
+        from fetcher.sources.proxyscrape import ProxyScrapeFetcher
+        mapping = {
+            ProxyScrapeFetcher.api: "1.2.3.4:8080\n",
+            ProxyScrapeFetcher.socks5_api: "1.2.3.4:8080\n5.6.7.8:1080\n",
+            ProxyScrapeFetcher.socks4_api: (
+                "1.2.3.4:8080\n5.6.7.8:1080\n9.9.9.9:1080\n"),
+        }
+        mock_wr.return_value.get.side_effect = _side_effect_by_url(mapping)
+        result = list(ProxyScrapeFetcher().fetch())
+        assert result == [
+            "1.2.3.4:8080",
+            "socks5://5.6.7.8:1080",
+            "socks4://9.9.9.9:1080",
+        ]
+        _assert_valid_proxies(result)
+
+    @patch("fetcher.sources.proxyscrape.WebRequest")
+    def test_fetch_socks_failure_isolated(self, mock_wr):
+        """socks5 请求失败不影响 HTTP 与 socks4 结果"""
+        from fetcher.sources.proxyscrape import ProxyScrapeFetcher
+        mapping = {
+            ProxyScrapeFetcher.api: "1.2.3.4:8080\n",
+            ProxyScrapeFetcher.socks5_api: RuntimeError("boom"),
+            ProxyScrapeFetcher.socks4_api: "5.6.7.8:1080\n",
+        }
+        mock_wr.return_value.get.side_effect = _side_effect_by_url(mapping)
+        result = list(ProxyScrapeFetcher().fetch())
+        assert result == ["1.2.3.4:8080", "socks4://5.6.7.8:1080"]
+        assert mock_wr.return_value.get.call_count == 3
+
+    @patch("fetcher.sources.proxyscrape.WebRequest")
+    def test_fetch_preserves_line_scheme(self, mock_wr):
+        """响应行自带 scheme 时规范化为 socks4:// / socks5:// 或去掉 http scheme"""
+        from fetcher.sources.proxyscrape import ProxyScrapeFetcher
+        mapping = {
+            ProxyScrapeFetcher.api: (
+                "socks5://1.2.3.4:1080\nsk4://5.6.7.8:1080\n"
+                "socks4a://6.7.8.9:1080\nsocks5h://7.8.9.10:1080\n"
+                "http://8.8.8.8:3128\n9.9.9.9:8080\n"),
+            ProxyScrapeFetcher.socks5_api: "",
+            ProxyScrapeFetcher.socks4_api: "",
+        }
+        mock_wr.return_value.get.side_effect = _side_effect_by_url(mapping)
+        result = list(ProxyScrapeFetcher().fetch())
+        assert result == [
+            "socks5://1.2.3.4:1080",
+            "socks4://5.6.7.8:1080",
+            "socks4://6.7.8.9:1080",
+            "socks5://7.8.9.10:1080",
+            "8.8.8.8:3128",
+            "9.9.9.9:8080",
+        ]
+        _assert_valid_proxies(result)
 
     @patch("fetcher.sources.proxyscrape.WebRequest")
     def test_fetch_empty_returns_empty(self, mock_wr):
@@ -261,20 +425,115 @@ class TestProxyListDownloadFetcher(object):
     @patch("fetcher.sources.proxylistdownload.WebRequest")
     def test_fetch(self, mock_wr):
         from fetcher.sources.proxylistdownload import ProxyListDownloadFetcher
-        text = "1.2.3.4:8080\n5.6.7.8:3128\n"
-        mock_wr.return_value.get.return_value = _make_response(text=text)
+        mapping = {
+            ProxyListDownloadFetcher.api: "1.2.3.4:8080\n5.6.7.8:3128\n",
+            ProxyListDownloadFetcher.socks5_api: "",
+            ProxyListDownloadFetcher.socks4_api: "",
+        }
+        mock_wr.return_value.get.side_effect = _side_effect_by_url(mapping)
         result = list(ProxyListDownloadFetcher().fetch())
-        assert "1.2.3.4:8080" in result
-        assert "5.6.7.8:3128" in result
+        assert result == ["1.2.3.4:8080", "5.6.7.8:3128"]
         _assert_valid_proxies(result)
 
     @patch("fetcher.sources.proxylistdownload.WebRequest")
     def test_fetch_dedup(self, mock_wr):
         from fetcher.sources.proxylistdownload import ProxyListDownloadFetcher
-        text = "1.2.3.4:8080\n1.2.3.4:8080\n"
-        mock_wr.return_value.get.return_value = _make_response(text=text)
+        mapping = {
+            ProxyListDownloadFetcher.api: "1.2.3.4:8080\n1.2.3.4:8080\n",
+            ProxyListDownloadFetcher.socks5_api: "",
+            ProxyListDownloadFetcher.socks4_api: "",
+        }
+        mock_wr.return_value.get.side_effect = _side_effect_by_url(mapping)
         result = list(ProxyListDownloadFetcher().fetch())
         assert result.count("1.2.3.4:8080") == 1
+
+    @patch("fetcher.sources.proxylistdownload.WebRequest")
+    def test_fetch_socks_types_and_urls(self, mock_wr):
+        """HTTP -> SOCKS5 -> SOCKS4 三个 type 接口分别采集"""
+        from fetcher.sources.proxylistdownload import ProxyListDownloadFetcher
+        mapping = {
+            ProxyListDownloadFetcher.api: "1.2.3.4:8080\n",
+            ProxyListDownloadFetcher.socks5_api: "5.6.7.8:1080\n",
+            ProxyListDownloadFetcher.socks4_api: "9.9.9.9:1080\n",
+        }
+        mock_wr.return_value.get.side_effect = _side_effect_by_url(mapping)
+        result = list(ProxyListDownloadFetcher().fetch())
+        assert result == [
+            "1.2.3.4:8080",
+            "socks5://5.6.7.8:1080",
+            "socks4://9.9.9.9:1080",
+        ]
+        calls = mock_wr.return_value.get.call_args_list
+        urls = [call[0][0] for call in calls]
+        assert urls == [
+            ProxyListDownloadFetcher.api,
+            ProxyListDownloadFetcher.socks5_api,
+            ProxyListDownloadFetcher.socks4_api,
+        ]
+        assert "type=http" in urls[0]
+        assert "type=socks5" in urls[1]
+        assert "type=socks4" in urls[2]
+        for call in calls:
+            assert call[1].get("timeout") == 10
+            assert call[1].get("retry_time") == 1
+        _assert_valid_proxies(result)
+
+    @patch("fetcher.sources.proxylistdownload.WebRequest")
+    def test_fetch_socks_dedup_first_seen_order(self, mock_wr):
+        """同一 ip:port 先到先得: HTTP 优先, 其次 SOCKS5, 最后 SOCKS4"""
+        from fetcher.sources.proxylistdownload import ProxyListDownloadFetcher
+        mapping = {
+            ProxyListDownloadFetcher.api: "1.2.3.4:8080\n",
+            ProxyListDownloadFetcher.socks5_api: "1.2.3.4:8080\n5.6.7.8:1080\n",
+            ProxyListDownloadFetcher.socks4_api: (
+                "1.2.3.4:8080\n5.6.7.8:1080\n9.9.9.9:1080\n"),
+        }
+        mock_wr.return_value.get.side_effect = _side_effect_by_url(mapping)
+        result = list(ProxyListDownloadFetcher().fetch())
+        assert result == [
+            "1.2.3.4:8080",
+            "socks5://5.6.7.8:1080",
+            "socks4://9.9.9.9:1080",
+        ]
+        _assert_valid_proxies(result)
+
+    @patch("fetcher.sources.proxylistdownload.WebRequest")
+    def test_fetch_socks_failure_isolated(self, mock_wr):
+        """socks5 请求失败不影响 HTTP 与 socks4 结果"""
+        from fetcher.sources.proxylistdownload import ProxyListDownloadFetcher
+        mapping = {
+            ProxyListDownloadFetcher.api: "1.2.3.4:8080\n",
+            ProxyListDownloadFetcher.socks5_api: RuntimeError("boom"),
+            ProxyListDownloadFetcher.socks4_api: "5.6.7.8:1080\n",
+        }
+        mock_wr.return_value.get.side_effect = _side_effect_by_url(mapping)
+        result = list(ProxyListDownloadFetcher().fetch())
+        assert result == ["1.2.3.4:8080", "socks4://5.6.7.8:1080"]
+        assert mock_wr.return_value.get.call_count == 3
+
+    @patch("fetcher.sources.proxylistdownload.WebRequest")
+    def test_fetch_preserves_line_scheme(self, mock_wr):
+        """响应行自带 scheme 时规范化为 socks4:// / socks5:// 或去掉 http scheme"""
+        from fetcher.sources.proxylistdownload import ProxyListDownloadFetcher
+        mapping = {
+            ProxyListDownloadFetcher.api: (
+                "socks5://1.2.3.4:1080\nsk4://5.6.7.8:1080\n"
+                "socks4a://6.7.8.9:1080\nsocks5h://7.8.9.10:1080\n"
+                "http://8.8.8.8:3128\n9.9.9.9:8080\n"),
+            ProxyListDownloadFetcher.socks5_api: "",
+            ProxyListDownloadFetcher.socks4_api: "",
+        }
+        mock_wr.return_value.get.side_effect = _side_effect_by_url(mapping)
+        result = list(ProxyListDownloadFetcher().fetch())
+        assert result == [
+            "socks5://1.2.3.4:1080",
+            "socks4://5.6.7.8:1080",
+            "socks4://6.7.8.9:1080",
+            "socks5://7.8.9.10:1080",
+            "8.8.8.8:3128",
+            "9.9.9.9:8080",
+        ]
+        _assert_valid_proxies(result)
 
     @patch("fetcher.sources.proxylistdownload.WebRequest")
     def test_fetch_empty_returns_empty(self, mock_wr):
@@ -306,6 +565,20 @@ class TestFateZeroFetcher(object):
         assert "1.2.3.4:8080" in result
         assert "9.9.9.9:1080" in result
         assert "5.6.7.8:3128" not in result
+        _assert_valid_proxies(result)
+
+    @patch("fetcher.sources.fatezero.WebRequest")
+    def test_fetch_http_only_single_request(self, mock_wr):
+        """归档仅有 type=http/https, 无 socks 字段/接口, 保持单请求仅 HTTP"""
+        from fetcher.sources.fatezero import FateZeroFetcher
+        text = (
+            '{"host": "1.2.3.4", "port": 8080, "country": "CN", "type": "http"}\n'
+            '{"host": "5.6.7.8", "port": 3128, "country": "CN", "type": "https"}\n'
+        )
+        mock_wr.return_value.get.return_value = _make_response(text=text)
+        result = list(FateZeroFetcher().fetch())
+        assert result == ["1.2.3.4:8080", "5.6.7.8:3128"]
+        assert mock_wr.return_value.get.call_count == 1
         _assert_valid_proxies(result)
 
     @patch("fetcher.sources.fatezero.WebRequest")
@@ -358,9 +631,36 @@ class TestProxydbFetcher(object):
         ]}
         mock_wr.return_value.post.return_value = _make_response(json_data=json_data)
         result = list(ProxydbFetcher().fetch())
-        assert "1.2.3.4:8080" in result
-        assert "5.6.7.8:3128" in result
-        assert "9.9.9.9:1080" not in result
+        assert result == [
+            "1.2.3.4:8080",
+            "5.6.7.8:3128",
+            "socks5://9.9.9.9:1080",
+        ]
+        _assert_valid_proxies(result)
+
+    @patch("fetcher.sources.proxydb.WebRequest")
+    def test_fetch_json_socks_aliases_and_combined_order(self, mock_wr):
+        """支持 socks 别名; 组合协议按 HTTP -> SOCKS5 -> SOCKS4 输出"""
+        from fetcher.sources.proxydb import ProxydbFetcher
+        json_data = {"proxies": [
+            {"ip": "1.2.3.4", "port": 1080, "protocol": "sk4"},
+            {"ip": "2.2.2.2", "port": 1080, "protocol": "socks4a"},
+            {"ip": "3.3.3.3", "port": 1080, "protocol": "sk5"},
+            {"ip": "4.4.4.4", "port": 1080, "protocol": "socks5h"},
+            {"ip": "5.5.5.5", "port": 1080,
+             "protocol": "HTTP, SOCKS4, SOCKS5"},
+        ]}
+        mock_wr.return_value.post.return_value = _make_response(json_data=json_data)
+        result = list(ProxydbFetcher().fetch())
+        assert result == [
+            "socks4://1.2.3.4:1080",
+            "socks4://2.2.2.2:1080",
+            "socks5://3.3.3.3:1080",
+            "socks5://4.4.4.4:1080",
+            "5.5.5.5:1080",
+            "socks5://5.5.5.5:1080",
+            "socks4://5.5.5.5:1080",
+        ]
         _assert_valid_proxies(result)
 
     @patch("fetcher.sources.proxydb.WebRequest")
@@ -389,9 +689,34 @@ class TestProxydbFetcher(object):
         mock_wr.return_value.post.return_value = _make_response(json_data={})
         mock_wr.return_value.get.return_value = _make_response(tree=tree)
         result = list(ProxydbFetcher().fetch())
-        assert "1.2.3.4:8080" in result
-        assert "5.6.7.8:1080" not in result
+        assert result == [
+            "1.2.3.4:8080",
+            "socks5://5.6.7.8:1080",
+        ]
         assert mock_wr.return_value.get.call_count == 2
+
+    @patch("fetcher.sources.proxydb.WebRequest")
+    def test_fetch_html_socks_and_combined_protocol(self, mock_wr):
+        """HTML 表格 protocol 列支持 socks 别名与组合协议排序"""
+        from fetcher.sources.proxydb import ProxydbFetcher
+        html = ('<table><tr><th>IP</th><th>Port</th><th>Protocol</th></tr>'
+                '<tr><td>1.2.3.4</td><td><a>1080</a></td>'
+                '<td>HTTP, SOCKS4, SOCKS5</td></tr>'
+                '<tr><td>5.6.7.8</td><td><a>1080</a></td><td>SOCKS4</td></tr>'
+                '<tr><td>6.7.8.9</td><td>1080</td><td>socks5h</td></tr>'
+                '</table>')
+        tree = etree.HTML(html)
+        mock_wr.return_value.post.return_value = _make_response(json_data={})
+        mock_wr.return_value.get.return_value = _make_response(tree=tree)
+        result = list(ProxydbFetcher().fetch())
+        assert result == [
+            "1.2.3.4:1080",
+            "socks5://1.2.3.4:1080",
+            "socks4://1.2.3.4:1080",
+            "socks4://5.6.7.8:1080",
+            "socks5://6.7.8.9:1080",
+        ]
+        _assert_valid_proxies(result)
 
     @patch("fetcher.sources.proxydb.WebRequest")
     def test_fetch_empty_returns_empty(self, mock_wr):
@@ -437,6 +762,33 @@ class TestGeoxyFetcher(object):
         assert "1.2.3.4:8080" in result
         assert "5.6.7.8:3128" in result
         assert "9.9.9.9:1080" not in result
+        assert "socks5://9.9.9.9:1080" in result
+        _assert_valid_proxies(result)
+
+    @patch("fetcher.sources.geoxy.sleep", return_value=None)
+    @patch("fetcher.sources.geoxy.WebRequest")
+    def test_fetch_socks_aliases_and_combined_order(self, mock_wr, mock_sleep):
+        """protocols 支持 socks 别名; 组合协议按 HTTP -> SOCKS5 -> SOCKS4 输出"""
+        from fetcher.sources.geoxy import GeoxyFetcher
+        json_data = [
+            {"address": "1.2.3.4:8080",
+             "protocols": ["http", "socks4", "socks5"]},
+            {"address": "5.6.7.8:1080", "protocols": ["sk4"]},
+            {"address": "6.7.8.9:1080", "protocols": ["socks4a"]},
+            {"address": "7.8.9.10:1080", "protocols": ["sk5"]},
+            {"address": "8.9.10.11:1080", "protocols": ["socks5h"]},
+        ]
+        mock_wr.return_value.get.return_value = _make_response(json_data=json_data)
+        result = list(GeoxyFetcher().fetch())
+        assert result == [
+            "1.2.3.4:8080",
+            "socks5://1.2.3.4:8080",
+            "socks4://1.2.3.4:8080",
+            "socks4://5.6.7.8:1080",
+            "socks4://6.7.8.9:1080",
+            "socks5://7.8.9.10:1080",
+            "socks5://8.9.10.11:1080",
+        ]
         _assert_valid_proxies(result)
 
     @patch("fetcher.sources.geoxy.sleep", return_value=None)
@@ -534,6 +886,36 @@ class TestPzzqzFetcher(object):
         _assert_valid_proxies(result)
 
     @patch("fetcher.sources.pzzqz.requests")
+    def test_fetch_socks_protocol_column(self, mock_requests):
+        """协议列支持 Http/Socks4/Socks5/组合值及别名"""
+        from fetcher.sources.pzzqz import PzzqzFetcher
+        proxy_html = (
+            '<table>'
+            '<tr><td>1.2.3.4</td><td>8080</td><td>CN</td><td>city</td><td>Http</td></tr>'
+            '<tr><td>5.6.7.8</td><td>1080</td><td>CN</td><td>city</td><td>Socks4</td></tr>'
+            '<tr><td>9.9.9.9</td><td>1080</td><td>CN</td><td>city</td><td>Socks5</td></tr>'
+            '<tr><td>8.8.8.8</td><td>1080</td><td>CN</td><td>city</td><td>Socks4,Socks5</td></tr>'
+            '<tr><td>7.7.7.7</td><td>8080</td><td>CN</td><td>city</td><td>Http,Socks4,Socks5</td></tr>'
+            '<tr><td>6.6.6.6</td><td>1080</td><td>CN</td><td>city</td><td>sk4</td></tr>'
+            '<tr><td>5.5.5.5</td><td>1080</td><td>CN</td><td>city</td><td>socks5h</td></tr>'
+            '</table>')
+        mock_requests.Session.return_value = self._make_session(proxy_html=proxy_html)
+        result = list(PzzqzFetcher().fetch())
+        assert result == [
+            "1.2.3.4:8080",
+            "socks4://5.6.7.8:1080",
+            "socks5://9.9.9.9:1080",
+            "socks5://8.8.8.8:1080",
+            "socks4://8.8.8.8:1080",
+            "7.7.7.7:8080",
+            "socks5://7.7.7.7:8080",
+            "socks4://7.7.7.7:8080",
+            "socks4://6.6.6.6:1080",
+            "socks5://5.5.5.5:1080",
+        ]
+        _assert_valid_proxies(result)
+
+    @patch("fetcher.sources.pzzqz.requests")
     def test_fetch_dedup(self, mock_requests):
         from fetcher.sources.pzzqz import PzzqzFetcher
         proxy_html = ('<table><tr><td>1.2.3.4</td><td>8080</td></tr>'
@@ -575,7 +957,8 @@ class TestPzzqzFetcher(object):
         args, kwargs = session.post.call_args
         assert kwargs["headers"]["X-CSRFToken"] == "abc123"
         assert kwargs["json"] == {
-            "http": "on", "ping": "3000", "country": "cn", "ports": ""}
+            "http": "on", "socks4": "on", "socks5": "on",
+            "ping": "3000", "country": "cn", "ports": ""}
         assert kwargs.get("timeout") == 10
 
     def test_enabled_is_false(self):

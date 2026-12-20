@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/21: 新增 HideMy.name 代理源
+                   2026/12/19: 解析表格 Type 协议列并补充 type=4/type=5 筛选请求, 输出 socks4/socks5 候选
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -19,6 +20,12 @@ from handler.logHandler import LogHandler
 from util.webRequest import WebRequest
 
 logger = LogHandler("fetcher")
+
+_PROTOCOL_PRIORITY = ("http", "socks5", "socks4")
+
+_TEXT_PROXY_RE = re.compile(
+    r'(?i)(?:(?<![a-z0-9])(socks4a?|sk4|socks5h?|sk5|https?)(?:://|[ \t]+))?'
+    r'(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?:\s*:\s*|\s+)(\d{2,5})(?!\d)')
 
 
 def _isValidProxy(ip, port):
@@ -32,15 +39,80 @@ def _isValidProxy(ip, port):
             and 0 < port <= 65535)
 
 
-def _parseTableProxies(text):
-    """通用表格解析: 每行取第一个 IP 单元格及紧随其后的端口单元格"""
-    proxies = []
+def _normalizeProtocols(value, default=""):
+    """解析协议字段(字符串/列表), 返回按 http > socks5 > socks4 排序的类型列表"""
+    if isinstance(value, (list, tuple, set)):
+        text = " ".join(str(v) for v in value)
+    else:
+        text = str(value or "")
+    lowered = text.lower()
+    found = set()
+    if re.search(r'(?<![a-z0-9])(?:socks5h?|sk5)(?![a-z0-9])', lowered):
+        found.add("socks5")
+    if re.search(r'(?<![a-z0-9])(?:socks4a?|sk4)(?![a-z0-9])', lowered):
+        found.add("socks4")
+    # 组合写法: socks4/5、socks4+5、SOCKS(H)_4+5 等同时支持 4 和 5
+    combo_match = re.search(
+        r'(?i)socks(?:\([a-z]\))?[\s_+&/,;-]*([45])'
+        r'[\s_+&/,;-]*(?:socks(?:\([a-z]\))?[\s_+&/,;-]*)?([45])',
+        lowered)
+    if combo_match and combo_match.group(1) != combo_match.group(2):
+        found.update(("socks4", "socks5"))
+    # 仅标 SOCKS 未写版本时按同时支持 socks4/socks5 处理
+    if not found and re.search(r'(?<![a-z0-9])socks(?![a-z0-9])', lowered):
+        found.update(("socks4", "socks5"))
+    if re.search(r'(?<![a-z0-9])https?(?![a-z0-9])', lowered):
+        found.add("http")
+    if not found and default:
+        found.add(default)
+    return [proxy_type for proxy_type in _PROTOCOL_PRIORITY
+            if proxy_type in found]
+
+
+def _formatProxy(host, port, proxy_type):
+    host_port = "%s:%s" % (host, port)
+    if proxy_type == "socks5":
+        return "socks5://%s" % host_port
+    if proxy_type == "socks4":
+        return "socks4://%s" % host_port
+    return host_port
+
+
+def _appendCandidates(buckets, host, port, protocols, default=""):
+    """按类型分桶收集候选: 同一 ip:port 先 HTTP 后 SOCKS5 再 SOCKS4"""
+    for proxy_type in _normalizeProtocols(protocols, default):
+        buckets[proxy_type].append(_formatProxy(host, port, proxy_type))
+
+
+def _appendRaw(buckets, proxy):
+    """把已经带 scheme 的候选放入对应分桶"""
+    if proxy.startswith("socks5://"):
+        buckets["socks5"].append(proxy)
+    elif proxy.startswith("socks4://"):
+        buckets["socks4"].append(proxy)
+    else:
+        buckets["http"].append(proxy)
+
+
+def _bareProxy(proxy):
+    """去掉 scheme, 用于判断文本兜底是否重复解析表格内容"""
+    if "://" in proxy:
+        return proxy.split("://", 1)[1]
+    return proxy
+
+
+def _parseTableProxies(text, default_type="http"):
+    """解析表格: 每行取 IP/端口, 并按 Type 协议列(HTTP/HTTPS/SOCKS4/SOCKS5)分类"""
+    buckets = {"http": [], "socks5": [], "socks4": []}
     if not text:
-        return proxies
+        return []
     for row in re.findall(r'<tr\b[^>]*>([\s\S]*?)</tr>', text, re.I):
-        cells = re.findall(r'<t[dh]\b[^>]*>([\s\S]*?)</t[dh]>', row, re.I)
-        for index, cell in enumerate(cells):
-            plain = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', cell)).strip()
+        raw_cells = re.findall(r'<t[dh]\b[^>]*>([\s\S]*?)</t[dh]>', row, re.I)
+        cells = []
+        for cell in raw_cells:
+            plain = re.sub(r'<[^>]+>', ' ', cell)
+            cells.append(re.sub(r'\s+', ' ', plain).strip())
+        for index, plain in enumerate(cells):
             ip_match = re.search(
                 r'(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])', plain)
             if not ip_match:
@@ -51,33 +123,51 @@ def _parseTableProxies(text):
             if port_match:
                 port = port_match.group(1)
             elif index + 1 < len(cells):
-                next_plain = re.sub(
-                    r'\s+', ' ', re.sub(r'<[^>]+>', ' ', cells[index + 1])).strip()
-                next_match = re.search(r'(?<!\d)(\d{2,5})(?!\d)', next_plain)
+                next_match = re.search(r'(?<!\d)(\d{2,5})(?!\d)', cells[index + 1])
                 if next_match:
                     port = next_match.group(1)
             if port and _isValidProxy(ip, port):
-                proxies.append("%s:%s" % (ip, port))
+                # Type 列可能出现 "SOCKS4, SOCKS5" 组合, 按优先级输出多个候选
+                _appendCandidates(buckets, ip, port, " ".join(cells), default_type)
             break
-    return proxies
+    return buckets["http"] + buckets["socks5"] + buckets["socks4"]
 
 
-def _parseTextProxies(text):
-    """从纯文本按行提取 ip:port, 跳过 socks 行(池内只校验 HTTP)"""
-    proxies = []
+def _parseTextProxies(text, default_type="http"):
+    """纯文本兜底: 裸 ip:port 按默认类型, 行内带 socks scheme 时保留输出"""
+    buckets = {"http": [], "socks5": [], "socks4": []}
     if not text:
-        return proxies
+        return []
+    default_type = default_type or "http"
     for line in text.splitlines():
-        if "socks" in line.lower():
+        matches = list(_TEXT_PROXY_RE.finditer(line))
+        if "socks" in line.lower() and not any(m.group(1) for m in matches):
             continue
-        proxies.extend(BaseFetcher.parseProxiesFromText(line))
-    return proxies
+        for match in matches:
+            scheme, ip, port = match.group(1), match.group(2), match.group(3)
+            if not _isValidProxy(ip, port):
+                continue
+            scheme = (scheme or "").lower()
+            if scheme.startswith("socks4") or scheme == "sk4":
+                buckets["socks4"].append("socks4://%s:%s" % (ip, port))
+            elif scheme.startswith("socks5") or scheme == "sk5":
+                buckets["socks5"].append("socks5://%s:%s" % (ip, port))
+            elif scheme:
+                buckets["http"].append("%s:%s" % (ip, port))
+            elif default_type == "socks5":
+                buckets["socks5"].append("socks5://%s:%s" % (ip, port))
+            elif default_type == "socks4":
+                buckets["socks4"].append("socks4://%s:%s" % (ip, port))
+            else:
+                buckets["http"].append("%s:%s" % (ip, port))
+    return buckets["http"] + buckets["socks5"] + buckets["socks4"]
 
 
 class HidemyFetcher(BaseFetcher):
     """HideMy.name https://hidemy.name/en/proxy-list/
 
-    enabled=False: 实测连接被拒绝/超时, 站点无法访问
+    实测站点跳转到 hide.mn, 表格 Type 列含 HTTP/HTTPS/SOCKS4/SOCKS5,
+    并支持 ?type=4 / ?type=5 筛选参数; 采集顺序 HTTP -> SOCKS5 -> SOCKS4。
     """
 
     name = "hidemy"
@@ -86,14 +176,37 @@ class HidemyFetcher(BaseFetcher):
     # 实测连接被拒绝/超时, 站点无法访问
     enabled = True
 
+    socks5_url = "https://hidemy.name/en/proxy-list/?type=5"
+    socks4_url = "https://hidemy.name/en/proxy-list/?type=4"
+
+    # 采集顺序: HTTP -> SOCKS5 -> SOCKS4。
+    # 同一 ip:port 在多个列表出现时按先到先得: HTTP 保持原有类型,
+    # 同时出现在 socks4/socks5 时优先保留能力更全的 SOCKS5。
+    urls = (
+        ("http", url),
+        ("socks5", socks5_url),
+        ("socks4", socks4_url),
+    )
+
     def fetch(self):
-        try:
-            r = WebRequest().get(self.url, timeout=10, retry_time=1)
-            proxies = _parseTableProxies(r.text)
-            proxies.extend(_parseTextProxies(r.text))
-        except Exception as e:
-            logger.error("ProxyFetch - hidemy: %s" % e)
-            return
+        buckets = {"http": [], "socks5": [], "socks4": []}
+        for default_type, page_url in self.urls:
+            try:
+                r = WebRequest().get(page_url, timeout=10, retry_time=1)
+                text = r.text or ""
+                table_proxies = _parseTableProxies(text, default_type)
+                table_keys = set(_bareProxy(proxy) for proxy in table_proxies)
+                for proxy in table_proxies:
+                    _appendRaw(buckets, proxy)
+                for proxy in _parseTextProxies(text, default_type):
+                    # 表格已解析过的 ip:port 不再作为文本候选重复输出
+                    if _bareProxy(proxy) in table_keys:
+                        continue
+                    _appendRaw(buckets, proxy)
+            except Exception as e:
+                # 单个页面(含 socks 筛选页)失败不影响其他页面结果
+                logger.error("ProxyFetch - hidemy: %s" % e)
+        proxies = buckets["http"] + buckets["socks5"] + buckets["socks4"]
         for proxy in self.yieldUniqueProxies(proxies):
             yield proxy
 

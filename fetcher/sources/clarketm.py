@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/21: 新增 clarketm 代理源
+                   2026/12/19: 注明该源无 socks 列表, 保持仅采集 HTTP
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -20,7 +21,11 @@ logger = LogHandler("fetcher")
 
 
 class ClarketmFetcher(BaseFetcher):
-    """Clarketm Proxy List https://github.com/clarketm/proxy-list"""
+    """Clarketm Proxy List https://github.com/clarketm/proxy-list
+
+    仓库只有 proxy-list-raw.txt / proxy-list.txt / proxy-list-status.txt,
+    没有 socks4/socks5 列表或协议字段, 因此保持仅采集 HTTP 代理。
+    """
 
     name = "clarketm"
     url = "https://github.com/clarketm/proxy-list"

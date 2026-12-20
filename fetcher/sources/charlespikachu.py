@@ -8,9 +8,12 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/21: 新增 CharlesPikachu 代理源
+                   2026/12/19: 支持按 protocol 字段采集 socks4/socks5 代理
 -------------------------------------------------
 """
 __author__ = 'JHao'
+
+import re
 
 from fetcher.baseFetcher import BaseFetcher
 from handler.logHandler import LogHandler
@@ -23,7 +26,7 @@ class CharlesPikachuFetcher(BaseFetcher):
     """CharlesPikachu freeproxy https://github.com/CharlesPikachu/freeproxy
 
     实测: 返回 {"data": [{ip, port, protocol}, ...]}, protocol 可能是
-    "Http" / "Https" / "Http, Https" 等组合值。
+    "Http" / "Https" / "Socks4" / "Socks5" 等组合值。
     """
 
     name = "charlespikachu"
@@ -33,6 +36,33 @@ class CharlesPikachuFetcher(BaseFetcher):
 
     api = ("https://raw.githubusercontent.com/CharlesPikachu/"
            "freeproxy/master/proxies.json")
+
+    @staticmethod
+    def _parseProtocols(protocol):
+        """解析 protocol 字段为候选类型列表
+
+        按 HTTP -> SOCKS5 -> SOCKS4 排序: 同一 ip:port 多种协议时,
+        HTTP 候选优先保留原有类型, sock4/sock5 同时存在则优先能力更全的
+        SOCKS5。socks4/sk4/socks4a 归为 socks4, socks5/sk5/socks5h 归为
+        socks5。
+        """
+        tokens = re.findall(r"[a-z0-9]+", str(protocol or "").lower())
+        has_http = has_socks4 = has_socks5 = False
+        for token in tokens:
+            if token in ("http", "https"):
+                has_http = True
+            elif token == "sk4" or token.startswith("socks4"):
+                has_socks4 = True
+            elif token == "sk5" or token.startswith("socks5"):
+                has_socks5 = True
+        types = []
+        if has_http:
+            types.append(None)
+        if has_socks5:
+            types.append("socks5")
+        if has_socks4:
+            types.append("socks4")
+        return types
 
     def fetch(self):
         try:
@@ -44,14 +74,15 @@ class CharlesPikachuFetcher(BaseFetcher):
             for each in payload.get("data", []):
                 if not isinstance(each, dict):
                     continue
-                protocol = str(each.get("protocol", "")).lower()
-                # 只保留 http/https, socks 代理池内无法验证
-                if "http" not in protocol:
-                    continue
                 ip = each.get("ip")
                 port = each.get("port")
-                if ip and port:
-                    proxies.append("%s:%s" % (ip, port))
+                if not ip or not port:
+                    continue
+                for proxy_type in self._parseProtocols(each.get("protocol")):
+                    if proxy_type:
+                        proxies.append("%s://%s:%s" % (proxy_type, ip, port))
+                    else:
+                        proxies.append("%s:%s" % (ip, port))
 
             for proxy in self.yieldUniqueProxies(proxies):
                 yield proxy

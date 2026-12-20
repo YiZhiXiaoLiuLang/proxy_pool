@@ -8,10 +8,12 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/21: 新增 Geoxy 代理源
+                   2026/12/19: 支持按 protocols 列表采集 socks4/socks5 代理
 -------------------------------------------------
 """
 __author__ = 'JHao'
 
+import re
 from time import sleep
 
 from fetcher.baseFetcher import BaseFetcher
@@ -24,7 +26,8 @@ logger = LogHandler("fetcher")
 class GeoxyFetcher(BaseFetcher):
     """Geoxy https://geoxy.io/
 
-    实测: 带固定 authorization token 请求返回 200 且含 http 代理数据。
+    实测: 带固定 authorization token 请求返回 200 且含 http/socks4/socks5
+    代理数据; protocols 为协议列表, 如 ["http"] / ["socks4"] / ["socks5"]。
     注意 token 可能过期, 过期后接口返回 401/403 或空数据, 需重新抓取 token。
     """
 
@@ -66,6 +69,38 @@ class GeoxyFetcher(BaseFetcher):
                 return True
         return False
 
+    @staticmethod
+    def _parseProtocols(protocols):
+        """解析 protocols 列表为候选类型列表
+
+        按 HTTP -> SOCKS5 -> SOCKS4 排序: 同一 address 多种协议时,
+        HTTP 候选保持原有裸 ip:port 输出, socks4/socks5 同时存在时
+        优先能力更全的 SOCKS5。
+        """
+        if not protocols:
+            return []
+        if not isinstance(protocols, (list, tuple, set)):
+            protocols = [protocols]
+        tokens = []
+        for protocol in protocols:
+            tokens.extend(re.findall(r"[a-z0-9]+", str(protocol).lower()))
+        has_http = has_socks4 = has_socks5 = False
+        for token in tokens:
+            if token in ("http", "https"):
+                has_http = True
+            elif token == "sk4" or token.startswith("socks4"):
+                has_socks4 = True
+            elif token == "sk5" or token.startswith("socks5"):
+                has_socks5 = True
+        types = []
+        if has_http:
+            types.append(None)
+        if has_socks5:
+            types.append("socks5")
+        if has_socks4:
+            types.append("socks4")
+        return types
+
     def fetch(self):
         seen = set()
         for page in range(1, self.max_page + 1):
@@ -84,12 +119,17 @@ class GeoxyFetcher(BaseFetcher):
                 for each in data:
                     if not isinstance(each, dict):
                         continue
-                    if not self._isHttpProxy(each.get("protocols")):
-                        continue
                     address = each.get("address")
-                    if address and address not in seen:
-                        seen.add(address)
-                        yield address
+                    if not address:
+                        continue
+                    for proxy_type in self._parseProtocols(each.get("protocols")):
+                        if proxy_type:
+                            proxy = "%s://%s" % (proxy_type, address)
+                        else:
+                            proxy = address
+                        if proxy not in seen:
+                            seen.add(proxy)
+                            yield proxy
             except Exception as e:
                 logger.error("ProxyFetch - geoxy: %s" % e)
                 break

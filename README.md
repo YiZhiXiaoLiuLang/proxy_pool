@@ -121,9 +121,9 @@ docker-compose up -d
 | api | method | Description | params|
 | ----| ---- | ---- | ----|
 | / | GET | api介绍 | None |
-| /get | GET | 随机获取一个代理| 可选参数: `?type=https` 过滤支持https的代理|
-| /pop | GET | 获取并删除一个代理| 可选参数: `?type=https` 过滤支持https的代理|
-| /all | GET | 获取所有代理 |可选参数: `?type=https` 过滤支持https的代理|
+| /get | GET | 随机获取一个代理| 可选参数: `?type=` 取 `http`/`https`/`socks4`/`socks5`（别名 `sk4`/`sk5`）按代理类型过滤|
+| /pop | GET | 获取并删除一个代理| 可选参数: `?type=` 取 `http`/`https`/`socks4`/`socks5`（别名 `sk4`/`sk5`）按代理类型过滤|
+| /all | GET | 获取所有代理 |可选参数: `?type=` 取 `http`/`https`/`socks4`/`socks5`（别名 `sk4`/`sk5`）按代理类型过滤|
 | /count | GET | 查看代理数量 |None|
 | /delete | GET | 删除代理  |`?proxy=host:ip`|
 
@@ -165,7 +165,7 @@ def getHtml():
 
 　　添加一个新的代理源方法如下:
 
-* 1、在 `fetcher/sources/` 目录下新建 `.py` 文件，继承 `BaseFetcher` 基类，声明 `name`/`url`/`enabled` 属性，实现 `fetch()` 方法以生成器(yield)形式返回`host:port`格式的代理，例如:
+* 1、在 `fetcher/sources/` 目录下新建 `.py` 文件，继承 `BaseFetcher` 基类，声明 `name`/`url`/`enabled` 属性，实现 `fetch()` 方法以生成器(yield)形式返回`host:port`格式的代理（SOCKS 候选可 yield `socks4://host:port` / `socks5://host:port`），例如:
 
 ```python
 from fetcher.baseFetcher import BaseFetcher

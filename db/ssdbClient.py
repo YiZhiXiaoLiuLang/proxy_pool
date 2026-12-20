@@ -14,12 +14,17 @@
                    2020/07/03: 2.1.0 优化代码结构
                    2021/05/26: 区分http和https代理
                    2026/11/14: 新增按来源采集统计的读写
+                   2026/12/19: 支持按代理类型过滤(http/https/socks4/socks5)
 -------------------------------------------------
 """
 __author__ = 'JHao'
 from redis.exceptions import TimeoutError, ConnectionError, ResponseError
 from redis.connection import BlockingConnectionPool
 from handler.logHandler import LogHandler
+from helper.proxyType import (INVALID_PROXY_TYPE,
+                              PROXY_TYPE_HTTP, PROXY_TYPE_HTTPS,
+                              PROXY_TYPE_SOCKS4, PROXY_TYPE_SOCKS5,
+                              proxyTypeFromJson, resolveFilterType)
 from random import choice
 from redis import Redis
 import json
@@ -49,19 +54,24 @@ class SsdbClient(object):
                                                                    protocol=2,
                                                                    **kwargs))
 
-    def get(self, https):
+    def get(self, https=False, proxy_type=None):
         """
         从hash中随机返回一个代理
+        :param https: 旧参数, True 只取 https 类型; False 不过滤类型
+        :param proxy_type: 按类型过滤(http/https/socks4/socks5, 支持 sk4/sk5)
         :return:
         """
-        if https:
-            items_dict = self.__conn.hgetall(self.name)
-            proxies = list(filter(lambda x: json.loads(x).get("https"), items_dict.values()))
-            return choice(proxies) if proxies else None
-        else:
+        filter_type = resolveFilterType(https, proxy_type)
+        if filter_type is None:
             proxies = self.__conn.hkeys(self.name)
-            proxy = choice(proxies) if proxies else None
-            return self.__conn.hget(self.name, proxy) if proxy else None
+            if not proxies:
+                return None
+            return self.__conn.hget(self.name, choice(proxies))
+        if filter_type == INVALID_PROXY_TYPE:
+            return None
+        items_dict = self.__conn.hgetall(self.name)
+        proxies = [v for v in items_dict.values() if proxyTypeFromJson(v) == filter_type]
+        return choice(proxies) if proxies else None
 
     def put(self, proxy_obj):
         """
@@ -72,14 +82,19 @@ class SsdbClient(object):
         result = self.__conn.hset(self.name, proxy_obj.proxy, proxy_obj.to_json)
         return result
 
-    def pop(self, https):
+    def pop(self, https=False, proxy_type=None):
         """
-        顺序弹出一个代理
-        :return: proxy
+        随机弹出一个代理
+        :return: 代理 JSON 字符串
         """
-        proxy = self.get(https)
+        proxy = self.get(https, proxy_type)
         if proxy:
-            self.__conn.hdel(self.name, json.loads(proxy).get("proxy", ""))
+            try:
+                proxy_key = json.loads(proxy).get("proxy", "")
+            except (ValueError, TypeError):
+                proxy_key = ""
+            if proxy_key:
+                self.__conn.hdel(self.name, proxy_key)
         return proxy if proxy else None
 
     def delete(self, proxy_str):
@@ -106,16 +121,20 @@ class SsdbClient(object):
         """
         self.__conn.hset(self.name, proxy_obj.proxy, proxy_obj.to_json)
 
-    def getAll(self, https):
+    def getAll(self, https=False, proxy_type=None):
         """
         字典形式返回所有代理, 使用changeTable指定hash name
+        :param https: 旧参数, True 只取 https 类型
+        :param proxy_type: 按类型过滤(http/https/socks4/socks5)
         :return:
         """
         item_dict = self.__conn.hgetall(self.name)
-        if https:
-            return list(filter(lambda x: json.loads(x).get("https"), item_dict.values()))
-        else:
+        filter_type = resolveFilterType(https, proxy_type)
+        if filter_type is None:
             return item_dict.values()
+        if filter_type == INVALID_PROXY_TYPE:
+            return []
+        return [v for v in item_dict.values() if proxyTypeFromJson(v) == filter_type]
 
     def clear(self):
         """
@@ -126,11 +145,21 @@ class SsdbClient(object):
 
     def getCount(self):
         """
-        返回代理数量
+        返回代理数量与各类型分布
         :return:
         """
         proxies = self.getAll(https=False)
-        return {'total': len(proxies), 'https': len(list(filter(lambda x: json.loads(x).get("https"), proxies)))}
+        counts = {PROXY_TYPE_HTTP: 0, PROXY_TYPE_HTTPS: 0,
+                  PROXY_TYPE_SOCKS4: 0, PROXY_TYPE_SOCKS5: 0}
+        for raw in proxies:
+            proxy_type = proxyTypeFromJson(raw)
+            if proxy_type in counts:
+                counts[proxy_type] += 1
+        return {"total": len(proxies),
+                "http": counts[PROXY_TYPE_HTTP],
+                "https": counts[PROXY_TYPE_HTTPS],
+                "socks4": counts[PROXY_TYPE_SOCKS4],
+                "socks5": counts[PROXY_TYPE_SOCKS5]}
 
     def changeTable(self, name):
         """

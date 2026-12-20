@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/21: 新增 proxyelite 代理源
+                   2026/12/19: 解析 data-protos 多协议并输出 socks4/socks5 候选
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -25,27 +26,62 @@ logger = LogHandler("fetcher")
 _AJAX_URL = "https://proxyelite.info/wp-admin/admin-ajax.php"
 _NONCE_RE = re.compile(r'"nonce":"([^"]+)"')
 _IP_PORT_RE = re.compile(r'^(\d{1,3}(?:\.\d{1,3}){3}):(\d{2,5})$')
+_PROTOCOL_PRIORITY = ("http", "socks5", "socks4")
+
+
+def _normalizeProtocols(value, default=""):
+    """解析协议字段(字符串/列表), 返回按 http > socks5 > socks4 排序的类型列表"""
+    if isinstance(value, (list, tuple, set)):
+        text = " ".join(str(v) for v in value)
+    else:
+        text = str(value or "")
+    tokens = re.findall(r'[a-z0-9]+', text.lower())
+    found = set()
+    for token in tokens:
+        if token in ("http", "https"):
+            found.add("http")
+        elif token == "sk5" or token.startswith("socks5"):
+            found.add("socks5")
+        elif token == "sk4" or token.startswith("socks4"):
+            found.add("socks4")
+    if not found and default:
+        found.add(default)
+    return [proxy_type for proxy_type in _PROTOCOL_PRIORITY if proxy_type in found]
+
+
+def _formatProxy(host, port, proxy_type):
+    host_port = "%s:%s" % (host, port)
+    if proxy_type == "socks5":
+        return "socks5://%s" % host_port
+    if proxy_type == "socks4":
+        return "socks4://%s" % host_port
+    return host_port
 
 
 def _parseRows(tree):
-    """解析 fpb 表格行, 只保留支持 HTTP/HTTPS 的代理"""
+    """解析 fpb 表格行, 按 data-protos 输出 HTTP/SOCKS5/SOCKS4 候选
+
+    每行内按 HTTP -> SOCKS5 -> SOCKS4 排序: 同一 ip:port 多协议时
+    先输出原有 HTTP 裸地址, socks 同时存在时优先能力更全的 SOCKS5。
+    """
     proxies = []
     if tree is None:
         return proxies
+    buckets = {"http": [], "socks5": [], "socks4": []}
     for tr in tree.xpath("//tr[@data-ix]"):
-        protocols = (tr.get("data-protos") or "").lower()
-        # data-protos 形如 "HTTP|SOCKS4|SOCKS5", 没有 http 的整行跳过
-        if "http" not in protocols:
-            continue
+        # data-protos 形如 "HTTP|SOCKS4|SOCKS5", 可组合多个协议
+        protocols = tr.get("data-protos") or ""
         ips = tr.xpath(".//*[@data-ip]/@data-ip")
         ports = tr.xpath(".//*[@data-port]/@data-port")
         if not ips or not ports:
             continue
         ip = ips[0].strip()
         port = ports[0].strip()
-        if _IP_PORT_RE.match("%s:%s" % (ip, port)):
-            proxies.append("%s:%s" % (ip, port))
-    return proxies
+        if not _IP_PORT_RE.match("%s:%s" % (ip, port)):
+            continue
+        for proxy_type in _normalizeProtocols(protocols):
+            buckets[proxy_type].append(_formatProxy(ip, port, proxy_type))
+    return buckets["http"] + buckets["socks5"] + buckets["socks4"]
 
 
 def _parseRowsFromHtml(html):

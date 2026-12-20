@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/21: 新增 proxynova 代理源
+                   2026/12/19: 按表格协议列识别 socks4/socks5, 保留 HTTP 输出; 当前站点无独立 socks 接口
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -23,6 +24,42 @@ logger = LogHandler("fetcher")
 
 _PROXY_RE = re.compile(r'\d{1,3}(?:\.\d{1,3}){3}')
 _ATOB_RE = re.compile(r'atob\("([^"]+)"\)')
+_PROTOCOL_PRIORITY = ("http", "socks5", "socks4")
+
+
+def _normalizeProtocols(value, default=""):
+    """解析协议字段, 返回按 http > socks5 > socks4 排序的类型列表"""
+    if isinstance(value, (list, tuple, set)):
+        text = " ".join(str(v) for v in value)
+    else:
+        text = str(value or "")
+    tokens = re.findall(r'[a-z0-9]+', text.lower())
+    found = set()
+    for token in tokens:
+        if token in ("http", "https"):
+            found.add("http")
+        elif token == "sk5" or token.startswith("socks5"):
+            found.add("socks5")
+        elif token == "sk4" or token.startswith("socks4"):
+            found.add("socks4")
+    if not found and default:
+        found.add(default)
+    return [proxy_type for proxy_type in _PROTOCOL_PRIORITY if proxy_type in found]
+
+
+def _formatProxy(host, port, proxy_type):
+    host_port = "%s:%s" % (host, port)
+    if proxy_type == "socks5":
+        return "socks5://%s" % host_port
+    if proxy_type == "socks4":
+        return "socks4://%s" % host_port
+    return host_port
+
+
+def _appendCandidates(buckets, host, port, protocols, default=""):
+    """按类型分桶收集: 同一 ip:port 先 HTTP 后 SOCKS5 再 SOCKS4"""
+    for proxy_type in _normalizeProtocols(protocols, default):
+        buckets[proxy_type].append(_formatProxy(host, port, proxy_type))
 
 
 def _extractIpFromScript(script):
@@ -66,8 +103,11 @@ class ProxyNovaFetcher(BaseFetcher):
     ProxyNova https://www.proxynova.com/proxy-server-list/
 
     实测结论: 当前部署环境 DNS 被污染(解析到不可达地址)且多次请求超时,
-    无法确认真实页面数据, 故 enabled=False; 解析逻辑按页面结构完整实现,
-    在可正常访问的网络中可置为 True。
+    无法确认真实页面数据, 故保留原有解析逻辑; 通过代理访问现网页面时,
+    表格为 7 列(无协议列), 站点也没有 socks 列表页或筛选参数,
+    /socks4/ 与 /socks5/ 均返回 404, 因此不额外请求 socks 页面。
+    若响应行 td[3] 带协议类型(旧结构或标记), 则按 socks4/socks5 输出对应
+    scheme, 其余按原有 HTTP 裸 ip:port 输出。
     """
 
     name = "proxynova"
@@ -81,7 +121,7 @@ class ProxyNovaFetcher(BaseFetcher):
             if tree is None:
                 return
 
-            proxies = []
+            buckets = {"http": [], "socks5": [], "socks4": []}
             for tr in tree.xpath("//*[@id='tbl_proxy_list']//tr"):
                 script = "".join(tr.xpath("./td[1]//script/text()")).strip()
                 ip = _extractIpFromScript(script)
@@ -95,13 +135,11 @@ class ProxyNovaFetcher(BaseFetcher):
                 if not ip or not port:
                     continue
 
-                # td[3] 为代理类型, 只保留 HTTP/HTTPS
-                proxy_type = "".join(tr.xpath("./td[3]//text()")).strip().lower()
-                if 'socks' in proxy_type:
-                    continue
+                # td[3] 若为协议列则按协议类型输出, 无协议信息(如时间/空)按 HTTP 兼容
+                proxy_type = " ".join(tr.xpath("./td[3]//text()")).strip()
+                _appendCandidates(buckets, ip, port, proxy_type, "http")
 
-                proxies.append("%s:%s" % (ip, port))
-
+            proxies = buckets["http"] + buckets["socks5"] + buckets["socks4"]
             for proxy in self.yieldUniqueProxies(proxies):
                 yield proxy
         except Exception as e:

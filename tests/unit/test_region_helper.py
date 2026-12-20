@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/12/05: 新增本地地区解析测试
+                   2026/12/19: 新增 xdb 前四段信息(getIsp/getRegionInfo)测试
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -79,3 +80,45 @@ class TestGetRegion:
         with patch("util.webRequest.WebRequest") as mock_wr:
             mock_wr.return_value.get.side_effect = RuntimeError("timeout")
             assert region_helper.getRegion("1.2.3.4") == "error"
+
+
+class TestGetIsp:
+
+    def test_returns_first_four_segments_with_pipe(self, monkeypatch):
+        fake = MagicMock()
+        fake.search.return_value = "中国|江苏省|南京市|南京新锋信息|CN"
+        _reset(monkeypatch, fake)
+        assert region_helper.getIsp("1.2.3.4") == "中国|江苏省|南京市|南京新锋信息"
+        fake.search.assert_called_once_with("1.2.3.4")
+
+    def test_keeps_zero_segment(self, monkeypatch):
+        fake = MagicMock()
+        fake.search.return_value = "Australia|Queensland|Brisbane|0|AU"
+        _reset(monkeypatch, fake)
+        assert region_helper.getIsp("1.2.3.4") == "Australia|Queensland|Brisbane|0"
+
+    def test_searcher_missing_returns_empty(self, monkeypatch):
+        _reset(monkeypatch, None)
+        assert region_helper.getIsp("1.2.3.4") == ""
+
+    def test_unrecognized_result_returns_empty(self, monkeypatch):
+        fake = MagicMock()
+        fake.search.return_value = ""
+        _reset(monkeypatch, fake)
+        assert region_helper.getIsp("1.2.3.4") == ""
+
+
+class TestGetRegionInfo:
+
+    def test_local_lookup_returns_region_and_info(self, monkeypatch):
+        fake = MagicMock()
+        fake.search.return_value = "中国|江苏省|南京市|南京新锋信息|CN"
+        _reset(monkeypatch, fake)
+        assert region_helper.getRegionInfo("1.2.3.4") == (
+            "CN", "中国|江苏省|南京市|南京新锋信息")
+
+    def test_fallback_has_no_info(self, monkeypatch):
+        _reset(monkeypatch, None)
+        with patch("util.webRequest.WebRequest") as mock_wr:
+            mock_wr.return_value.get.return_value.json = {"country_code": "JP"}
+            assert region_helper.getRegionInfo("1.2.3.4") == ("JP", "")

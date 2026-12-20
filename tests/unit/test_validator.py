@@ -10,6 +10,7 @@
                    2026/05/28:
                    2026/08/29: 新增 contentValidator 伪造代理检测测试
                    2026/09/05: contentValidator 区分伪造("FAKE")与网络失败(False)
+                   2026/12/19: 新增按 proxy_type 构造 socks/http scheme 测试
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -166,3 +167,63 @@ class TestContentValidator:
         """get() raise Timeout -> False"""
         mock_get.side_effect = TimeoutError("connection timed out")
         assert contentValidator("1.2.3.4:8080") is False
+
+
+class TestValidatorProxyType:
+    """校验器按代理类型构造 requests proxies 参数"""
+
+    @pytest.mark.parametrize("proxy_type,expected_proxies", [
+        ("http", {"http": "http://1.2.3.4:1080",
+                  "https": "https://1.2.3.4:1080"}),
+        ("https", {"http": "http://1.2.3.4:1080",
+                   "https": "https://1.2.3.4:1080"}),
+        ("socks4", {"http": "socks4://1.2.3.4:1080",
+                    "https": "socks4://1.2.3.4:1080"}),
+        ("sk4", {"http": "socks4://1.2.3.4:1080",
+                 "https": "socks4://1.2.3.4:1080"}),
+        ("socks5", {"http": "socks5://1.2.3.4:1080",
+                    "https": "socks5://1.2.3.4:1080"}),
+        ("sk5", {"http": "socks5://1.2.3.4:1080",
+                 "https": "socks5://1.2.3.4:1080"}),
+        ("socks5h", {"http": "socks5://1.2.3.4:1080",
+                     "https": "socks5://1.2.3.4:1080"}),
+    ])
+    def test_content_validator_proxies_by_type(self, proxy_type, expected_proxies):
+        with patch("helper.validator.get") as mock_get:
+            mock_get.return_value = MagicMock(status_code=301, text=BAIDU_301_BODY)
+            assert contentValidator("1.2.3.4:1080", proxy_type=proxy_type) is True
+            assert mock_get.call_args[1]["proxies"] == expected_proxies
+
+    def test_content_validator_default_is_http_scheme(self):
+        with patch("helper.validator.get") as mock_get:
+            mock_get.return_value = MagicMock(status_code=301, text=BAIDU_301_BODY)
+            assert contentValidator("1.2.3.4:8080") is True
+            assert mock_get.call_args[1]["proxies"] == {
+                "http": "http://1.2.3.4:8080",
+                "https": "https://1.2.3.4:8080",
+            }
+
+    def test_content_validator_socks_fake_detection(self):
+        with patch("helper.validator.get") as mock_get:
+            mock_get.return_value = MagicMock(status_code=200, text="<html>Welcome</html>")
+            assert contentValidator("1.2.3.4:1080", proxy_type="sk5") == "FAKE"
+            assert mock_get.call_args[1]["proxies"]["http"] == "socks5://1.2.3.4:1080"
+
+    def test_https_timeout_validator_uses_socks_scheme(self):
+        with patch("helper.validator.head") as mock_head:
+            mock_head.return_value = MagicMock(status_code=200)
+            assert httpsTimeOutValidator("1.2.3.4:1080", proxy_type="socks5") is True
+            assert mock_head.call_args[1]["proxies"] == {
+                "http": "socks5://1.2.3.4:1080",
+                "https": "socks5://1.2.3.4:1080",
+            }
+            assert mock_head.call_args[1]["verify"] is False
+
+    def test_http_timeout_validator_uses_socks4_scheme(self):
+        with patch("helper.validator.head") as mock_head:
+            mock_head.return_value = MagicMock(status_code=200)
+            assert httpTimeOutValidator("1.2.3.4:1080", proxy_type="sk4") is True
+            assert mock_head.call_args[1]["proxies"] == {
+                "http": "socks4://1.2.3.4:1080",
+                "https": "socks4://1.2.3.4:1080",
+            }

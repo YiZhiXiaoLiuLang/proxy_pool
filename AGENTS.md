@@ -41,7 +41,7 @@ pytest --cov=. --cov-report=term-missing    # 覆盖率
 调用链：API (`api/proxyApi.py`) → `ProxyHandler` → `DbClient`（按 `DB_CONN` URI 前缀自动选 Redis/SSDB 实现）。
 调度链：`Scheduler` → `fetch.py` 发现 fetcher → `Validator` 验证 → 池中数量低于 `POOL_SIZE_MIN` 触发补采。
 
-- **新增代理源**：在 `fetcher/sources/` 新建文件，继承 `BaseFetcher`，声明 `name`/`url`/`enabled` 属性，实现 `fetch()` yield 出 `host:port` 字符串。目录会被自动扫描，无需注册；用 `setting.py` 的 `PROXY_FETCHER_EXCLUDE`（类名黑名单）临时禁用。
+- **新增代理源**：在 `fetcher/sources/` 新建文件，继承 `BaseFetcher`，声明 `name`/`url`/`enabled` 属性，实现 `fetch()` yield 出 `host:port`（HTTP）或 `socks4://host:port` / `socks5://host:port`（SOCKS，入池去掉 scheme）。目录会被自动扫描，无需注册；用 `setting.py` 的 `PROXY_FETCHER_EXCLUDE`（类名黑名单）临时禁用。内置源已按站点能力补充 SOCKS 候选，纯 HTTP 源在注释中注明依据。
 - **新增配置项**：同时改 `setting.py`（默认值）和 `handler/configHandler.py`（`LazyProperty` + `os.getenv` 环境变量覆盖）。环境变量可覆盖一切配置，Docker 部署即靠此机制。
 
 ## 代码约定

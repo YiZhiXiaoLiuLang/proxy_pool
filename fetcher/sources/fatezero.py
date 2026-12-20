@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/21: 新增 FateZero 代理源
+                   2026/12/19: 核实 API 无 socks 字段/接口, 保持仅 HTTP 并注明依据
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -25,7 +26,9 @@ class FateZeroFetcher(BaseFetcher):
     """FateZero http://proxylist.fatezero.org/
 
     实测: 域名 proxylist.fatezero.org 无法解析(DNS 失败), 站点疑似下线,
-    暂不启用; 解析逻辑保留完整实现。
+    解析逻辑保留完整实现。另经 Wayback Machine 归档的 proxy.list(2018-2023
+    多份快照)核实, 每条记录的 type 字段仅有 http/https, 无 socks4/socks5 值,
+    且站点仅提供 proxy.list 一个接口, 无独立 socks 列表, 因此保持仅采集 HTTP。
     """
 
     name = "fatezero"
@@ -56,6 +59,7 @@ class FateZeroFetcher(BaseFetcher):
                 host = info.get("host")
                 port = info.get("port")
                 if host and port:
+                    # 归档数据 type 仅 http/https, 无 socks 字段, 保持输出 HTTP
                     proxies.append("%s:%s" % (host, port))
 
             for proxy in self.yieldUniqueProxies(proxies):

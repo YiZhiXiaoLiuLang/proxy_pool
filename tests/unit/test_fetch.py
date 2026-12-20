@@ -8,6 +8,7 @@
 -------------------------------------------------
      Change Activity:
                      2026/06/15:
+                     2026/12/19: 新增带 scheme 的类型化候选(socks4/socks5)采集测试
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -143,6 +144,50 @@ class TestThreadFetcher:
         assert "1.2.3.4:8080" in proxy_dict
         # source 应该包含两次 "test_fetcher"（add_source 去重，但只出现一次）
         assert "test_fetcher" in proxy_dict["1.2.3.4:8080"].source
+
+    def test_collects_typed_socks_proxies(self):
+        """带 socks scheme 的候选 -> 去掉 scheme 作 key, 保留代理类型"""
+        mock_cls = MagicMock()
+        mock_cls.name = "socks_fetcher"
+        mock_cls.return_value.fetch.return_value = [
+            "socks4://1.2.3.4:1080",
+            "socks5://5.6.7.8:1080",
+            "sk5://9.9.9.9:1080",
+        ]
+
+        proxy_dict = {}
+        _ThreadFetcher(mock_cls, proxy_dict).run()
+
+        assert set(proxy_dict) == {"1.2.3.4:1080", "5.6.7.8:1080", "9.9.9.9:1080"}
+        assert proxy_dict["1.2.3.4:1080"].type == "socks4"
+        assert proxy_dict["5.6.7.8:1080"].type == "socks5"
+        assert proxy_dict["9.9.9.9:1080"].type == "socks5"
+        assert proxy_dict["1.2.3.4:1080"].proxy == "1.2.3.4:1080"
+
+    def test_typed_candidate_records_stripped_proxy(self):
+        """采集统计记录去掉 scheme 的 ip:port"""
+        mock_cls = MagicMock()
+        mock_cls.name = "socks_counted"
+        mock_cls.interval = 0
+        mock_cls.return_value.fetch.return_value = ["socks5://1.2.3.4:1080"]
+
+        with patch("helper.fetch.source_stat") as mock_stat:
+            proxy_dict = {}
+            _ThreadFetcher(mock_cls, proxy_dict).run()
+
+        mock_stat.recordFetched.assert_called_once_with("socks_counted", "1.2.3.4:1080")
+        assert "1.2.3.4:1080" in proxy_dict
+
+    def test_blank_candidates_skipped(self):
+        """空/空白候选被跳过, 不创建无效代理"""
+        mock_cls = MagicMock()
+        mock_cls.name = "blank_fetcher"
+        mock_cls.return_value.fetch.return_value = ["", "   ", "1.2.3.4:8080"]
+
+        proxy_dict = {}
+        _ThreadFetcher(mock_cls, proxy_dict).run()
+
+        assert set(proxy_dict) == {"1.2.3.4:8080"}
 
 
 class TestFetcherInterval:

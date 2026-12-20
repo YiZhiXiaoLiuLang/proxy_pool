@@ -11,6 +11,7 @@
                    2016/12/02:   DB工厂类
                    2020/07/03:   取消raw_proxy储存
                    2026/11/14:   新增按来源采集统计的读写转发
+                   2026/12/19:   代理查询转发 proxy_type 过滤参数
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -87,7 +88,9 @@ class DbClient(withMetaclass(Singleton)):
                                                                                      password=self.db_pwd,
                                                                                      db=self.db_name)
 
-    def get(self, https, **kwargs):
+    def get(self, https=False, proxy_type=None, **kwargs):
+        if proxy_type is not None:
+            kwargs["proxy_type"] = proxy_type
         return self.client.get(https, **kwargs)
 
     def put(self, key, **kwargs):
@@ -102,10 +105,14 @@ class DbClient(withMetaclass(Singleton)):
     def exists(self, key, **kwargs):
         return self.client.exists(key, **kwargs)
 
-    def pop(self, https, **kwargs):
+    def pop(self, https=False, proxy_type=None, **kwargs):
+        if proxy_type is not None:
+            kwargs["proxy_type"] = proxy_type
         return self.client.pop(https, **kwargs)
 
-    def getAll(self, https):
+    def getAll(self, https=False, proxy_type=None):
+        if proxy_type is not None:
+            return self.client.getAll(https, proxy_type=proxy_type)
         return self.client.getAll(https)
 
     def clear(self):

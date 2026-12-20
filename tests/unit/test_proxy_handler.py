@@ -8,6 +8,7 @@
 -------------------------------------------------
      Change Activity:
                      2026/06/15:
+                     2026/12/19: 新增 proxy_type 类型过滤转发测试
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -196,3 +197,40 @@ class TestProxyHandlerSourceStat:
         result = handler.getSourceStat()
 
         assert result == {"ip89": {"fetched": 1}}
+
+
+class TestProxyHandlerProxyType:
+    """proxy_type 类型过滤转发测试"""
+
+    def test_get_forwards_proxy_type(self):
+        handler = _make_handler()
+        proxy = Proxy("1.2.3.4:1080", source="test", type="socks5")
+        handler._mock_db.get.return_value = proxy.to_json
+
+        result = handler.get(proxy_type="socks5")
+
+        assert result is not None
+        assert result.type == "socks5"
+        handler._mock_db.get.assert_called_once_with(False, proxy_type="socks5")
+
+    def test_pop_forwards_proxy_type(self):
+        handler = _make_handler()
+        proxy = Proxy("1.2.3.4:1080", source="test", type="socks4")
+        handler._mock_db.pop.return_value = proxy.to_json
+
+        result = handler.pop(proxy_type="sk4")
+
+        assert result is not None
+        assert result.type == "socks4"
+        handler._mock_db.pop.assert_called_once_with(False, proxy_type="sk4")
+
+    def test_getAll_forwards_proxy_type(self):
+        handler = _make_handler()
+        proxy = Proxy("1.2.3.4:1080", source="test", type="socks5")
+        handler._mock_db.getAll.return_value = [proxy.to_json]
+
+        result = handler.getAll(proxy_type="socks5")
+
+        assert len(result) == 1
+        assert result[0].type == "socks5"
+        handler._mock_db.getAll.assert_called_once_with(False, proxy_type="socks5")

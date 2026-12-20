@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/05/31:
+                   2026/12/19: 站点各 stype 均为 HTTP/HTTPS 代理, 无 socks 接口/字段, 保留原有 HTTP 采集
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -25,6 +26,8 @@ class Ip3366Fetcher(BaseFetcher):
     url = "http://www.ip3366.net/"
 
     def fetch(self):
+        # stype=1 国内高匿、stype=2 国内普通、stype=3 国外代理的列表均为 HTTP/HTTPS 代理,
+        # 响应无协议字段且站点无 socks 参数/页面, 仅保留原有 HTTP 采集
         urls = [
             'http://www.ip3366.net/free/?stype=1',
             "http://www.ip3366.net/free/?stype=2",

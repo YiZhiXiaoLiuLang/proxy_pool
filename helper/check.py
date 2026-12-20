@@ -14,25 +14,44 @@
                    2026/11/14: 新代理验证通过时记录各源可用数量, 供采集统计使用
                    2026/11/14: 记录校验时间戳, 供校验速度统计使用
                    2026/11/14: 校验过程中周期性落库统计, 避免大批量验证时接口长时间为0
+                   2026/12/19: 校验器按代理类型传递 scheme, SOCKS 代理保持 socks4/socks5 类型入池
+                   2026/12/19: raw 校验时从 xdb 同步写入代理 isp 信息
 -------------------------------------------------
 """
 __author__ = 'JHao'
 
+import inspect
 from util.six import Empty
 from threading import Thread, Event
 from datetime import datetime
 from util.webRequest import WebRequest
 from handler.logHandler import LogHandler
 from helper.validator import ProxyValidator
+from helper.proxyType import PROXY_TYPE_HTTP, isSocksType, normalizeType
 from helper.sourceStat import source_stat
 from helper.speedStat import speed_stat
 from handler.proxyHandler import ProxyHandler
 from handler.configHandler import ConfigHandler
-from helper.regionHelper import getRegion
+from helper.regionHelper import getRegion, getIsp
 from helper.blacklist import fail_blacklist, FAIL_EXPIRE_TIME
 
 # 统计落库间隔(秒): 大批量验证时长时间才有整轮结束, 期间也要能查到数据
 STAT_FLUSH_INTERVAL = 30
+
+
+def _callValidator(func, proxy_str, proxy_type):
+    """
+    调用校验函数, 兼容两种签名:
+      - func(proxy)                      旧的单参数自定义校验器
+      - func(proxy, proxy_type=...)      内置/协议感知校验器
+    """
+    try:
+        params = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "proxy_type" in params:
+        return func(proxy_str, proxy_type=proxy_type)
+    return func(proxy_str)
 
 
 class DoValidator(object):
@@ -52,7 +71,7 @@ class DoValidator(object):
         """
         # 验活前先查地区: CN_ONLY 开启时, 非 CN 直接判 fail, 不消耗验活、也不拉黑
         if work_type == "raw" and cls.conf.cnOnly:
-            proxy.region = cls.regionGetter(proxy)
+            proxy.region, proxy.isp = cls.regionInfoGetter(proxy)
             if cls.isForeign(proxy):
                 proxy.check_count += 1
                 proxy.last_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -62,8 +81,13 @@ class DoValidator(object):
                 proxy.foreign_flag = True
                 return proxy
 
+        candidate_type = normalizeType(getattr(proxy, "type", None), PROXY_TYPE_HTTP)
         http_r = cls.httpValidator(proxy)
-        https_r = False if http_r is not True else cls.httpsValidator(proxy)
+        # SOCKS 代理不区分 https 能力: 只按 socks4/socks5 类型入池, 不再做 HTTPS 校验
+        if http_r is True and not isSocksType(candidate_type):
+            https_r = cls.httpsValidator(proxy)
+        else:
+            https_r = False
 
         proxy.check_count += 1
         proxy.last_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -71,7 +95,10 @@ class DoValidator(object):
         if http_r is True:
             if proxy.fail_count > 0:
                 proxy.fail_count -= 1
-            proxy.https = True if https_r else False
+            if isSocksType(candidate_type):
+                proxy.type = candidate_type
+            else:
+                proxy.https = True if https_r else False
         else:
             proxy.fail_count += 1
         # 伪造标记(瞬态属性, 不入库): 响应可达但内容不符, 供黑名单区分拉黑时长
@@ -89,7 +116,7 @@ class DoValidator(object):
     @classmethod
     def httpValidator(cls, proxy):
         for func in ProxyValidator.http_validator:
-            result = func(proxy.proxy)
+            result = _callValidator(func, proxy.proxy, proxy.type)
             if result == "FAKE":
                 return "FAKE"
             if not result:
@@ -99,7 +126,7 @@ class DoValidator(object):
     @classmethod
     def httpsValidator(cls, proxy):
         for func in ProxyValidator.https_validator:
-            if not func(proxy.proxy):
+            if not _callValidator(func, proxy.proxy, proxy.type):
                 return False
         return True
 
@@ -114,6 +141,16 @@ class DoValidator(object):
     def regionGetter(cls, proxy):
         """优先本地 ip2region 库, 未加载时回退 api.ip.sb"""
         return getRegion(proxy.proxy.split(':')[0])
+
+    @classmethod
+    def ispGetter(cls, proxy):
+        """仅从本地 ip2region xdb 提取 国家|省份|城市|ISP"""
+        return getIsp(proxy.proxy.split(':')[0])
+
+    @classmethod
+    def regionInfoGetter(cls, proxy):
+        """返回 (region, isp)"""
+        return cls.regionGetter(proxy), cls.ispGetter(proxy)
 
 
 class _ThreadChecker(Thread):

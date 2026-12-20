@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/05/31:
+                   2026/12/19: 免费列表仅 HTTP 代理(Socks5 为付费产品), 保留原有 HTTP 采集
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -23,6 +24,8 @@ class KxdailiFetcher(BaseFetcher):
     url = "http://www.kxdaili.com/dailiip.html"
 
     def fetch(self):
+        # 免费页面 dailiip.html / dailiip/2/1.html 仅提供 HTTP 代理,
+        # Socks5 为付费产品(Socks5ActiveProxy.html), 无免费 socks 页面/字段
         target_urls = [
             "http://www.kxdaili.com/dailiip.html",
             "http://www.kxdaili.com/dailiip/2/1.html",

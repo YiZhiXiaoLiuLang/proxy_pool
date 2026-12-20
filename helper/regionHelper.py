@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/12/05: 新增 ip2region 本地解析, 失败回退 api.ip.sb
+                   2026/12/19: 新增 xdb 前四段信息(国家|省份|城市|ISP)提取 getIsp/getRegionInfo
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -132,30 +133,66 @@ def _to_country_code(country):
     return key
 
 
-def getRegion(ip):
-    """
-    返回 ip 的国家代码, 例如 CN / US / HK;
-    本地库不可用时回退 api.ip.sb; 均失败返回 "error"
-    """
+def _search_xdb(ip):
+    """仅从本地 ip2region xdb 查询, 不可用或异常返回空串"""
     searcher = _get_searcher()
-    if searcher is not None:
-        try:
-            result = searcher.search(ip)
-            # 格式: 国家|区域|省份|城市|ISP, 例如 中国|江苏省|南京市|...|CN
-            parts = result.split("|")
-            if parts:
-                code = _to_country_code(parts[0])
-                if code:
-                    return code
-        except Exception as e:
-            logger.error("ip2region search %s error: %s" % (ip, e))
+    if searcher is None:
+        return ""
+    try:
+        return searcher.search(ip)
+    except Exception as e:
+        logger.error("ip2region search %s error: %s" % (ip, e))
+        return ""
+
+
+def _parse_xdb_result(result):
+    """解析 xdb 结果, 返回 (国家代码, 前四段信息); 无法识别时返回空"""
+    parts = str(result or "").split("|")
+    if not parts:
+        return "", ""
+    code = _to_country_code(parts[0])
+    if not code:
+        return "", ""
+    # 前四段为 国家|省份|城市|ISP, 保持 | 分割原样返回
+    return code, "|".join(parts[:4])
+
+
+def getRegionInfo(ip):
+    """
+    返回 (国家代码, xdb 前四段信息), 例如 ("CN", "中国|江苏省|南京市|南京新锋信息")
+    本地 xdb 不可用或查不到时, 国家代码回退 api.ip.sb, 信息为空
+    """
+    result = _search_xdb(ip)
+    if result:
+        code, info = _parse_xdb_result(result)
+        if code:
+            return code, info
 
     # 本地库不可用或查不到时回退远程
     try:
         from util.webRequest import WebRequest
         r = WebRequest().get(
             "https://api.ip.sb/geoip/%s" % ip, timeout=3, retry_time=1)
-        return (r.json or {}).get("country_code") or "error"
+        return (r.json or {}).get("country_code") or "error", ""
     except Exception as e:
         logger.error("region fallback %s error: %s" % (ip, e))
-        return "error"
+        return "error", ""
+
+
+def getRegion(ip):
+    """
+    返回 ip 的国家代码, 例如 CN / US / HK;
+    本地库不可用时回退 api.ip.sb; 均失败返回 "error"
+    """
+    return getRegionInfo(ip)[0]
+
+
+def getIsp(ip):
+    """
+    仅从本地 xdb 提取前四段信息(国家|省份|城市|ISP),
+    例如 中国|江苏省|南京市|南京新锋信息; xdb 不可用或查不到返回 ""
+    """
+    result = _search_xdb(ip)
+    if not result:
+        return ""
+    return _parse_xdb_result(result)[1]

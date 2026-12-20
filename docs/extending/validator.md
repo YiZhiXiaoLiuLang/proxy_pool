@@ -21,7 +21,9 @@ graph LR
     A[抓取代理] --> B[preValidator]
     B -->|通过| C[httpValidator]
     B -->|失败| F[丢弃]
-    C -->|通过| D[代理可用]
+    C -->|通过| S{类型是 SOCKS?}
+    S -->|是| P[保留 socks 类型可用]
+    S -->|否| D[代理可用]
     C -->|失败| F
     D --> E[httpsValidator]
     E -->|通过| G[标记 HTTPS=True]
@@ -30,7 +32,8 @@ graph LR
 
 - `preValidator` 校验通过的代理才会进入可用性校验
 - `httpValidator` 校验通过后认为代理可用，更新入代理池
-- `httpsValidator` 校验通过后视为代理支持 HTTPS，更新代理的 `https` 属性为 `True`
+- `httpsValidator` 校验通过后视为代理支持 HTTPS，更新代理的 `https` 属性为 `True`（代理类型变为 `https`）
+- `socks4`/`socks5` 类型的代理只执行 `httpValidator`（使用对应的 `socks4://`/`socks5://` scheme 请求），通过后保留原 SOCKS 类型，不执行 `httpsValidator`
 
 ## 扩展校验
 
@@ -39,10 +42,13 @@ graph LR
 ### 示例 1：自定义代理可用性校验
 
 ```python
+from helper.proxyType import PROXY_TYPE_HTTP, buildProxiesDict
+
+
 @ProxyValidator.addHttpValidator
-def customValidatorExample01(proxy):
-    """自定义代理可用性校验函数"""
-    proxies = {"http": "http://{proxy}".format(proxy=proxy)}
+def customValidatorExample01(proxy, proxy_type=PROXY_TYPE_HTTP):
+    """自定义代理可用性校验函数(声明 proxy_type 后自动支持 SOCKS)"""
+    proxies = buildProxiesDict(proxy, proxy_type)
     try:
         r = requests.get("http://www.baidu.com/", headers=HEADER, proxies=proxies, timeout=5)
         return True if r.status_code == 200 and len(r.content) > 200 else False
@@ -53,10 +59,13 @@ def customValidatorExample01(proxy):
 ### 示例 2：自定义 HTTPS 校验
 
 ```python
+from helper.proxyType import PROXY_TYPE_HTTP, buildProxiesDict
+
+
 @ProxyValidator.addHttpsValidator
-def customValidatorExample02(proxy):
+def customValidatorExample02(proxy, proxy_type=PROXY_TYPE_HTTP):
     """自定义代理是否支持 HTTPS 校验函数"""
-    proxies = {"https": "https://{proxy}".format(proxy=proxy)}
+    proxies = buildProxiesDict(proxy, proxy_type)
     try:
         r = requests.get("https://www.baidu.com/", headers=HEADER, proxies=proxies, timeout=5, verify=False)
         return True if r.status_code == 200 and len(r.content) > 200 else False
@@ -66,3 +75,6 @@ def customValidatorExample02(proxy):
 
 !!! note
     在运行代理可用性校验时，所有被 `ProxyValidator.addHttpValidator` 装饰的函数会依次按定义顺序执行，只有当所有函数都返回 `True` 时才会判断代理可用。`HttpsValidator` 运行机制也是如此。
+
+!!! note
+    自定义校验函数可以声明可选参数 `proxy_type`（默认 `PROXY_TYPE_HTTP`）；声明后调度器会把当前代理类型（`http`/`https`/`socks4`/`socks5`）传入。`buildProxiesDict(proxy, proxy_type)` 会自动为 HTTP 代理生成 `http://`/`https://` 映射，为 SOCKS 代理生成 `socks4://`/`socks5://` 映射（使用 SOCKS 代理需安装 `PySocks`）。未声明 `proxy_type` 的旧单参数校验器仍可按原方式使用，只会收到代理串。

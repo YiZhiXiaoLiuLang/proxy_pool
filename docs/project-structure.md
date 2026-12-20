@@ -25,7 +25,8 @@ proxy_pool/
 ├── helper/                 # 核心辅助模块
 │   ├── scheduler.py        #   APScheduler 定时调度
 │   ├── validator.py        #   代理可用性校验
-│   ├── proxy.py            #   代理数据模型
+│   ├── proxy.py            #   代理数据模型（含 type 类型与旧 https 兼容）
+│   ├── proxyType.py        #   代理类型常量/别名/scheme 映射与过滤工具
 │   ├── fetch.py            #   采集任务执行
 │   └── check.py            #   校验任务执行
 ├── util/                   # 工具库

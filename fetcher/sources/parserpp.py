@@ -8,11 +8,13 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/21: 新增 parserpp 代理源
+                   2026/12/19: 支持按 protocol/type 字段采集 socks4/socks5 代理
 -------------------------------------------------
 """
 __author__ = 'JHao'
 
 import json
+import re
 
 from fetcher.baseFetcher import BaseFetcher
 from handler.logHandler import LogHandler
@@ -26,6 +28,7 @@ class ParserppFetcher(BaseFetcher):
 
     实测: 数据源返回 JSONL(每行一个 JSON 对象, 字段 type/host/port),
     并非任务描述的 {分类名: [...]} 结构, 因此两种格式都兼容。
+    type/protocol 字段支持 http/https/socks4/socks5 等值, 按协议类型输出。
     """
 
     name = "parserpp"
@@ -42,6 +45,37 @@ class ParserppFetcher(BaseFetcher):
         if not protocol:
             return True
         return "http" in str(protocol).lower()
+
+    @staticmethod
+    def _parseProtocols(protocol):
+        """解析 protocol/type 字段为候选类型列表
+
+        无协议字段默认按 HTTP 处理; 按 HTTP -> SOCKS5 -> SOCKS4 排序,
+        socks4/sk4/socks4a 归为 socks4, socks5/sk5/socks5h 归为 socks5。
+        """
+        if isinstance(protocol, (list, tuple, set)):
+            text = " ".join(str(item) for item in protocol)
+        else:
+            text = str(protocol or "")
+        if not text.strip():
+            return [None]
+        tokens = re.findall(r"[a-z0-9]+", text.lower())
+        has_http = has_socks4 = has_socks5 = False
+        for token in tokens:
+            if token in ("http", "https"):
+                has_http = True
+            elif token == "sk4" or token.startswith("socks4"):
+                has_socks4 = True
+            elif token == "sk5" or token.startswith("socks5"):
+                has_socks5 = True
+        types = []
+        if has_http:
+            types.append(None)
+        if has_socks5:
+            types.append("socks5")
+        if has_socks4:
+            types.append("socks4")
+        return types
 
     def fetch(self):
         try:
@@ -70,12 +104,18 @@ class ParserppFetcher(BaseFetcher):
 
             proxies = []
             for item in items:
-                if not isinstance(item, dict) or not self._isHttpProxy(item):
+                if not isinstance(item, dict):
                     continue
+                protocol = item.get("protocol") or item.get("type")
                 host = item.get("host") or item.get("ip")
                 port = item.get("port")
-                if host and port:
-                    proxies.append("%s:%s" % (host, port))
+                if not host or not port:
+                    continue
+                for proxy_type in self._parseProtocols(protocol):
+                    if proxy_type:
+                        proxies.append("%s://%s:%s" % (proxy_type, host, port))
+                    else:
+                        proxies.append("%s:%s" % (host, port))
 
             for proxy in self.yieldUniqueProxies(proxies):
                 yield proxy

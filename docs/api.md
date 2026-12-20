@@ -7,10 +7,10 @@
 | 接口 | 方法 | 说明 | 参数 |
 |------|------|------|------|
 | `/` | GET | 返回 API 列表 | 无 |
-| `/get` | GET | 随机返回一个代理 | 可选：`?type=https` 过滤 HTTPS 代理 |
-| `/pop` | GET | 返回并删除一个代理 | 可选：`?type=https` 过滤 HTTPS 代理 |
-| `/all` | GET | 返回所有代理 | 可选：`?type=https` 过滤 HTTPS 代理 |
-| `/count` | GET | 返回代理数量统计 | 无 |
+| `/get` | GET | 随机返回一个代理 | 可选：`?type=` 取 `http`/`https`/`socks4`/`socks5`（别名 `sk4`/`sk5`）按类型过滤 |
+| `/pop` | GET | 返回并删除一个代理 | 可选：`?type=` 取 `http`/`https`/`socks4`/`socks5`（别名 `sk4`/`sk5`）按类型过滤 |
+| `/all` | GET | 返回所有代理 | 可选：`?type=` 取 `http`/`https`/`socks4`/`socks5`（别名 `sk4`/`sk5`）按类型过滤 |
+| `/count` | GET | 返回代理数量、类型分布、来源分布 | 无 |
 | `/count/source` | GET | 按来源(采集 fetcher)统计：池内数量、抓取数、可用数、存活率、上次抓取时间 | 无 |
 | `/count/speed` | GET | 校验速度：最近 1/5/10 分钟内校验的 ip 数量与速度 | 无 |
 | `/delete` | GET | 删除指定代理 | `?proxy=host:port` |
@@ -63,12 +63,39 @@ def get_html():
 proxy = requests.get("http://127.0.0.1:5010/get/?type=https").json()
 ```
 
+### 按代理类型获取
+
+`/get`、`/pop`、`/all` 支持通过 `type` 参数筛选代理类型：
+
+| `type` 值 | 说明 |
+|-----------|------|
+| 不传或为空 | 不限制类型，返回任意代理 |
+| `http` | 仅支持 HTTP 的 HTTP 代理 |
+| `https` | 支持 HTTPS 的 HTTP 代理（兼容旧调用） |
+| `socks4`（别名 `sk4`） | SOCKS4 代理 |
+| `socks5`（别名 `sk5`、`socks5h`） | SOCKS5 代理 |
+
+非法 `type` 值按无结果处理：`/get`、`/pop` 返回 `{"code": 0, "src": "no proxy"}`，`/all` 返回 `[]`。代理数据中的 `type` 字段为规范类型（`http`/`https`/`socks4`/`socks5`），同时保留旧的布尔 `https` 字段用于兼容。`region` 为国家代码，`isp` 为 ip2region xdb 查询结果的前四段（`国家|省份|城市|ISP`，如 `中国|江苏省|南京市|南京新锋信息`）。
+
+```python
+# 随机获取一个 SOCKS5 代理（socks5 与 sk5 等价）
+info = requests.get("http://127.0.0.1:5010/get/?type=sk5").json()
+# 示例返回: {"proxy": "1.2.3.4:1080", "type": "socks5", "https": false, "region": "CN", "isp": "中国|江苏省|南京市|南京新锋信息", ...}
+
+# 使用 SOCKS5 代理需要安装 PySocks（requirements.txt 已包含）
+proxies = {
+    "http": "socks5://{}".format(info["proxy"]),
+    "https": "socks5://{}".format(info["proxy"]),
+}
+requests.get("https://www.example.com", proxies=proxies)
+```
+
 ### 获取代理统计
 
 ```python
 # 返回代理数量、类型分布、来源分布
 stats = requests.get("http://127.0.0.1:5010/count/").json()
-# 示例返回: {"http_type": {"http": 10, "https": 5}, "source": {"freeProxy01": 8, "freeProxy02": 7}, "count": 15}
+# 示例返回: {"http_type": {"http": 10, "https": 5, "socks4": 2, "socks5": 3}, "source": {"freeProxy01": 12, "freeProxy02": 8}, "count": 20}
 
 # 只看各采集来源的贡献与质量
 source_stats = requests.get("http://127.0.0.1:5010/count/source/").json()
@@ -91,6 +118,8 @@ source_stats = requests.get("http://127.0.0.1:5010/count/source/").json()
 | `valid` | 最近一轮采集后验证通过的数量（`valid <= fetched`） |
 | `survival_rate` | 存活率 `valid / fetched`，保留 4 位小数；`fetched` 为 0 时为 `0.0` |
 | `last_fetch_time` | 最近一次抓取时间，格式 `YYYY-MM-DD HH:MM:SS` |
+
+`/count` 的 `http_type` 字段按代理类型统计，键为 `http`、`https`、`socks4`、`socks5`；某类型数量为 0 时不出现该键。
 
 说明：
 

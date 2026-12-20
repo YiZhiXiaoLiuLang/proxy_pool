@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/21: 新增 binglx 代理源
+                   2026/12/19: 核实无 socks 接口/协议字段, 保持仅采集 HTTP
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -29,7 +30,8 @@ class BinglxFetcher(BaseFetcher):
     冰凌代理 https://www.binglx.cn/
 
     实测结论: 域名 www.binglx.cn 无法解析(DNS 失败), 站点已失效,
-    故 enabled=False; 保留完整解析逻辑。
+    Wayback 存档页面亦为无关站点; 原有表格仅解析 IP/端口两列,
+    没有 socks 列表或协议字段, 故保持仅输出 HTTP 裸 ip:port。
     """
 
     name = "binglx"

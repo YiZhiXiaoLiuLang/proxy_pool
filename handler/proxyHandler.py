@@ -10,6 +10,7 @@
                    2016/12/03:
                    2020/05/26: 区分http和https
                    2026/11/14: 新增采集统计的保存与查询
+                   2026/12/19: get/pop/getAll 支持 proxy_type 类型过滤
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -27,22 +28,29 @@ class ProxyHandler(object):
         self.db = DbClient(self.conf.dbConn)
         self.db.changeTable(self.conf.tableName)
 
-    def get(self, https=False):
+    def get(self, https=False, proxy_type=None):
         """
         return a proxy
         Args:
             https: True/False
+            proxy_type: 按代理类型过滤(http/https/socks4/socks5)
         Returns:
         """
-        proxy = self.db.get(https)
+        if proxy_type is not None:
+            proxy = self.db.get(https, proxy_type=proxy_type)
+        else:
+            proxy = self.db.get(https)
         return Proxy.createFromJson(proxy) if proxy else None
 
-    def pop(self, https):
+    def pop(self, https=False, proxy_type=None):
         """
         return and delete a useful proxy
         :return:
         """
-        proxy = self.db.pop(https)
+        if proxy_type is not None:
+            proxy = self.db.pop(https, proxy_type=proxy_type)
+        else:
+            proxy = self.db.pop(https)
         if proxy:
             return Proxy.createFromJson(proxy)
         return None
@@ -62,12 +70,15 @@ class ProxyHandler(object):
         """
         return self.db.delete(proxy.proxy)
 
-    def getAll(self, https=False):
+    def getAll(self, https=False, proxy_type=None):
         """
         get all proxy from pool as Proxy list
         :return:
         """
-        proxies = self.db.getAll(https)
+        if proxy_type is not None:
+            proxies = self.db.getAll(https, proxy_type=proxy_type)
+        else:
+            proxies = self.db.getAll(https)
         return [Proxy.createFromJson(_) for _ in proxies]
 
     def exists(self, proxy):

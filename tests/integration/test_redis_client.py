@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/05/28:
+                   2026/12/19: 新增按代理类型过滤、统计与旧数据兼容测试
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -135,6 +136,62 @@ class TestRedisGetAll:
         assert len(https_proxies) == 1
 
 
+class TestRedisProxyType:
+    """按代理类型过滤测试"""
+
+    def test_get_socks_and_invalid_type(self, redis_client):
+        redis_client.put(Proxy("3.3.3.3:1080", source="test", type="socks4"))
+        result = redis_client.get(proxy_type="socks4")
+        assert json.loads(result)["proxy"] == "3.3.3.3:1080"
+        assert redis_client.get(proxy_type="socks5") is None
+        assert redis_client.get(proxy_type="ftp") is None
+
+    def test_get_alias(self, redis_client):
+        redis_client.put(Proxy("4.4.4.4:1080", source="test", type="socks5"))
+        result = redis_client.get(proxy_type="sk5")
+        assert json.loads(result)["type"] == "socks5"
+
+    def test_get_all_filters_each_type(self, redis_client):
+        redis_client.put(Proxy("1.1.1.1:80", source="test", type="http"))
+        redis_client.put(Proxy("2.2.2.2:443", source="test", type="https"))
+        redis_client.put(Proxy("3.3.3.3:1080", source="test", type="socks4"))
+        redis_client.put(Proxy("4.4.4.4:1080", source="test", type="socks5"))
+        cases = [
+            ("http", "1.1.1.1:80"),
+            ("https", "2.2.2.2:443"),
+            ("sk4", "3.3.3.3:1080"),
+            ("socks5", "4.4.4.4:1080"),
+        ]
+        for filter_type, expected in cases:
+            results = redis_client.getAll(proxy_type=filter_type)
+            assert [json.loads(x)["proxy"] for x in results] == [expected]
+        assert redis_client.getAll(proxy_type="ftp") == []
+
+    def test_get_all_legacy_https_excludes_socks(self, redis_client):
+        redis_client.put(Proxy("2.2.2.2:443", source="test", type="https"))
+        redis_client.put(Proxy("4.4.4.4:1080", source="test", type="socks5"))
+        results = redis_client.getAll(https=True)
+        assert [json.loads(x)["proxy"] for x in results] == ["2.2.2.2:443"]
+
+    def test_pop_filtered_removes_only_matching(self, redis_client):
+        redis_client.put(Proxy("1.1.1.1:80", source="test", type="http"))
+        redis_client.put(Proxy("3.3.3.3:1080", source="test", type="socks4"))
+        popped = redis_client.pop(proxy_type="socks4")
+        assert json.loads(popped)["proxy"] == "3.3.3.3:1080"
+        assert redis_client.exists("3.3.3.3:1080") is False
+        assert redis_client.exists("1.1.1.1:80") is True
+
+    def test_legacy_json_without_type_falls_back_to_https_flag(self, redis_client, fake_redis):
+        fake_redis.hset("test_proxy", "9.9.9.9:443",
+                        json.dumps({"proxy": "9.9.9.9:443", "https": True}))
+        fake_redis.hset("test_proxy", "8.8.8.8:80",
+                        json.dumps({"proxy": "8.8.8.8:80", "https": False}))
+        https_results = redis_client.getAll(proxy_type="https")
+        http_results = redis_client.getAll(proxy_type="http")
+        assert [json.loads(x)["proxy"] for x in https_results] == ["9.9.9.9:443"]
+        assert [json.loads(x)["proxy"] for x in http_results] == ["8.8.8.8:80"]
+
+
 class TestRedisGetCount:
 
     def test_get_count(self, redis_client):
@@ -148,6 +205,15 @@ class TestRedisGetCount:
         count = redis_client.getCount()
         assert count["total"] == 0
         assert count["https"] == 0
+
+    def test_get_count_type_distribution(self, redis_client):
+        redis_client.put(Proxy("1.1.1.1:80", source="test", type="http"))
+        redis_client.put(Proxy("2.2.2.2:443", source="test", type="https"))
+        redis_client.put(Proxy("3.3.3.3:1080", source="test", type="socks4"))
+        redis_client.put(Proxy("4.4.4.4:1080", source="test", type="socks5"))
+        assert redis_client.getCount() == {
+            "total": 4, "http": 1, "https": 1, "socks4": 1, "socks5": 1,
+        }
 
 
 class TestRedisClear:

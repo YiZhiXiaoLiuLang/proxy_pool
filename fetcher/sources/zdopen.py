@@ -9,10 +9,12 @@
    Change Activity:
                    2026/11/14: 新增站大爷开放接口源, 每2小时抓取一轮(接口限流 10 秒 2 次)
                    2026/11/14: 每轮依次抓取各运营商, 请求间按限流间隔休眠
+                   2026/12/19: 按 proxy_list 的 protocol 字段输出 HTTP/SOCKS4/SOCKS5 候选
 -------------------------------------------------
 """
 __author__ = 'JHao'
 
+import re
 from time import sleep
 from urllib.parse import quote
 
@@ -21,6 +23,37 @@ from handler.logHandler import LogHandler
 from util.webRequest import WebRequest
 
 logger = LogHandler("fetcher")
+
+_PROTOCOL_PRIORITY = ("http", "socks5", "socks4")
+
+
+def _normalizeProtocols(value, default=""):
+    """解析协议字段(字符串/列表), 返回按 http > socks5 > socks4 排序的类型列表"""
+    if isinstance(value, (list, tuple, set)):
+        text = " ".join(str(v) for v in value)
+    else:
+        text = str(value or "")
+    tokens = re.findall(r'[a-z0-9]+', text.lower())
+    found = set()
+    for token in tokens:
+        if token in ("http", "https"):
+            found.add("http")
+        elif token in ("socks5", "sk5", "socks5h"):
+            found.add("socks5")
+        elif token in ("socks4", "sk4", "socks4a"):
+            found.add("socks4")
+    if not found and default:
+        found.add(default)
+    return [proxy_type for proxy_type in _PROTOCOL_PRIORITY if proxy_type in found]
+
+
+def _formatProxy(host, port, proxy_type):
+    host_port = "%s:%s" % (host, port)
+    if proxy_type == "socks5":
+        return "socks5://%s" % host_port
+    if proxy_type == "socks4":
+        return "socks4://%s" % host_port
+    return host_port
 
 
 class ZdopenFetcher(BaseFetcher):
@@ -67,10 +100,9 @@ class ZdopenFetcher(BaseFetcher):
                 logger.error("ProxyFetch - zdopen[%s]: %s" % (isp, payload.get("msg", "unknown error")))
                 return
             for each in payload.get("data", {}).get("proxy_list", []):
-                # 池内验证只走 HTTP, socks 代理无法直接使用
-                if each.get("protocol") != "http":
-                    continue
-                yield "%s:%s" % (each["ip"], each["port"])
+                # 接口返回的 proxy_list 同时含 http/socks4/socks5, 按 protocol 字段输出对应类型
+                for proxy_type in _normalizeProtocols(each.get("protocol", "")):
+                    yield _formatProxy(each["ip"], each["port"], proxy_type)
         except Exception as e:
             logger.error("ProxyFetch - zdopen[%s]: %s" % (isp, e))
 

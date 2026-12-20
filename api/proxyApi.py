@@ -15,6 +15,8 @@
                    2026/08/30: 新增/count/source按来源统计接口
                    2026/11/14: /count/source 增加抓取数/可用数/存活率/上次抓取时间
                    2026/11/14: 新增 /count/speed 校验速度统计接口
+                   2026/12/19: /get /pop /all 支持按代理类型过滤, /count 按代理类型统计
+                   2026/12/20: JSON 响应关闭 ASCII 转义, 中文 isp 以 UTF-8 直接输出
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -25,11 +27,14 @@ from flask import Flask, jsonify, request
 
 from util.six import iteritems
 from helper.proxy import Proxy
+from helper.proxyType import normalizeType
 from helper.speedStat import SpeedStat
 from handler.proxyHandler import ProxyHandler
 from handler.configHandler import ConfigHandler
 
 app = Flask(__name__)
+# 中文 isp 等字段直接以 UTF-8 输出, 避免 jsonify 转成 \uXXXX
+app.config["JSON_AS_ASCII"] = False
 conf = ConfigHandler()
 proxy_handler = ProxyHandler()
 
@@ -46,15 +51,34 @@ class JsonResponse(Response):
 app.response_class = JsonResponse
 
 api_list = [
-    {"url": "/get", "params": "type: ''https'|''", "desc": "get a proxy"},
-    {"url": "/pop", "params": "", "desc": "get and delete a proxy"},
+    {"url": "/get", "params": "type: 'http'|'https'|'socks4'|'socks5' (alias sk4/sk5)", "desc": "get a proxy"},
+    {"url": "/pop", "params": "type: 'http'|'https'|'socks4'|'socks5' (alias sk4/sk5)", "desc": "get and delete a proxy"},
     {"url": "/delete", "params": "proxy: 'e.g. 127.0.0.1:8080'", "desc": "delete an unable proxy"},
-    {"url": "/all", "params": "type: ''https'|''", "desc": "get all proxy from proxy pool"},
-    {"url": "/count", "params": "", "desc": "return proxy count"},
+    {"url": "/all", "params": "type: 'http'|'https'|'socks4'|'socks5' (alias sk4/sk5)", "desc": "get all proxy from proxy pool"},
+    {"url": "/count", "params": "", "desc": "return proxy count by type and source"},
     {"url": "/count/source", "params": "", "desc": "return proxy count by fetcher source"},
     {"url": "/count/speed", "params": "", "desc": "return check speed in 1/5/10 minutes"}
     # 'refresh': 'refresh proxy pool',
 ]
+
+
+def _parseTypeParam():
+    """
+    解析查询参数 type, 返回 (https, proxy_type, valid):
+      ''       -> 沿用旧逻辑, 不按类型过滤 (https=False, proxy_type=None)
+      'https'  -> 沿用旧逻辑, 仅取 https (https=True, proxy_type=None)
+      'http'/'socks4'/'socks5'(含 sk4/sk5/socks5h 别名) -> 按规范类型过滤
+      其他     -> valid=False, 调用方返回空结果
+    """
+    raw = request.args.get("type", "").strip().lower()
+    if not raw:
+        return False, None, True
+    if raw == "https":
+        return True, None, True
+    proxy_type = normalizeType(raw)
+    if proxy_type is None:
+        return False, None, False
+    return False, proxy_type, True
 
 
 @app.route('/')
@@ -64,15 +88,25 @@ def index():
 
 @app.route('/get/')
 def get():
-    https = request.args.get("type", "").lower() == 'https'
-    proxy = proxy_handler.get(https)
+    https, proxy_type, valid = _parseTypeParam()
+    proxy = None
+    if valid:
+        if proxy_type is not None:
+            proxy = proxy_handler.get(https, proxy_type=proxy_type)
+        else:
+            proxy = proxy_handler.get(https)
     return proxy.to_dict if proxy else {"code": 0, "src": "no proxy"}
 
 
 @app.route('/pop/')
 def pop():
-    https = request.args.get("type", "").lower() == 'https'
-    proxy = proxy_handler.pop(https)
+    https, proxy_type, valid = _parseTypeParam()
+    proxy = None
+    if valid:
+        if proxy_type is not None:
+            proxy = proxy_handler.pop(https, proxy_type=proxy_type)
+        else:
+            proxy = proxy_handler.pop(https)
     return proxy.to_dict if proxy else {"code": 0, "src": "no proxy"}
 
 
@@ -84,8 +118,13 @@ def refresh():
 
 @app.route('/all/')
 def getAll():
-    https = request.args.get("type", "").lower() == 'https'
-    proxies = proxy_handler.getAll(https)
+    https, proxy_type, valid = _parseTypeParam()
+    if not valid:
+        return jsonify([])
+    if proxy_type is not None:
+        proxies = proxy_handler.getAll(https, proxy_type=proxy_type)
+    else:
+        proxies = proxy_handler.getAll(https)
     return jsonify([_.to_dict for _ in proxies])
 
 
@@ -102,7 +141,7 @@ def getCount():
     http_type_dict = {}
     source_dict = {}
     for proxy in proxies:
-        http_type = 'https' if proxy.https else 'http'
+        http_type = proxy.type
         http_type_dict[http_type] = http_type_dict.get(http_type, 0) + 1
         for source in proxy.source.split('/'):
             source_dict[source] = source_dict.get(source, 0) + 1

@@ -11,6 +11,7 @@
                    2026/05/31: 重构为动态加载 fetcher 插件
                    2026/11/14: 支持 fetcher.interval, 按源限制最短抓取间隔
                    2026/11/14: 采集时记录各源抓取数量, 供采集统计使用
+                   2026/12/19: 支持带 scheme 的类型候选(如 socks5://ip:port), 入池保留类型
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -130,15 +131,18 @@ class _ThreadFetcher(Thread):
         _mark_fetched(self.fetcher_class)
         source_stat.start(fetcher_name)
         try:
-            for proxy in self.fetcher_class().fetch():
-                self.log.info('ProxyFetch - %s: %s ok' % (fetcher_name, proxy.ljust(23)))
-                proxy = proxy.strip()
-                source_stat.recordFetched(fetcher_name, proxy)
-                if proxy in self.proxy_dict:
-                    self.proxy_dict[proxy].add_source(fetcher_name)
+            for raw_proxy in self.fetcher_class().fetch():
+                raw_proxy = (raw_proxy or "").strip()
+                if not raw_proxy:
+                    continue
+                proxy = Proxy(raw_proxy, source=fetcher_name)
+                proxy_key = proxy.proxy
+                self.log.info('ProxyFetch - %s: %s ok' % (fetcher_name, proxy_key.ljust(23)))
+                source_stat.recordFetched(fetcher_name, proxy_key)
+                if proxy_key in self.proxy_dict:
+                    self.proxy_dict[proxy_key].add_source(fetcher_name)
                 else:
-                    self.proxy_dict[proxy] = Proxy(
-                        proxy, source=fetcher_name)
+                    self.proxy_dict[proxy_key] = proxy
         except Exception as e:
             self.log.error("ProxyFetch - {func}: error".format(func=fetcher_name))
             self.log.error(str(e))

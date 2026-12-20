@@ -8,9 +8,12 @@
 -------------------------------------------------
    Change Activity:
                    2026/11/21: 新增 ProxyDB 代理源
+                   2026/12/19: 支持按 protocol 字段/协议列采集 socks4/socks5 代理
 -------------------------------------------------
 """
 __author__ = 'JHao'
+
+import re
 
 from fetcher.baseFetcher import BaseFetcher
 from handler.logHandler import LogHandler
@@ -24,7 +27,8 @@ class ProxydbFetcher(BaseFetcher):
 
     实测: 原 POST /list JSON 接口已返回 404(接口变更), 首页
     https://proxydb.net/?offset=N 仍提供 HTML 表格数据, 因此 POST 失败时
-    回退解析首页表格, 保证数据可用。
+    回退解析首页表格, 保证数据可用。页面协议列/接口 protocol 字段含
+    HTTP/HTTPS/SOCKS5 等值, 支持输出对应 socks4/socks5 候选。
     """
 
     name = "proxydb"
@@ -43,6 +47,48 @@ class ProxydbFetcher(BaseFetcher):
             return True
         return "http" in str(protocol).lower()
 
+    @staticmethod
+    def _parseProtocols(protocol):
+        """解析 protocol 字段/协议列为候选类型列表
+
+        空值默认 HTTP; 按 HTTP -> SOCKS5 -> SOCKS4 排序, socks4/sk4/socks4a
+        归为 socks4, socks5/sk5/socks5h 归为 socks5。
+        """
+        if isinstance(protocol, (list, tuple, set)):
+            text = " ".join(str(item) for item in protocol)
+        else:
+            text = str(protocol or "")
+        if not text.strip():
+            return [None]
+        tokens = re.findall(r"[a-z0-9]+", text.lower())
+        has_http = has_socks4 = has_socks5 = False
+        for token in tokens:
+            if token in ("http", "https"):
+                has_http = True
+            elif token == "sk4" or token.startswith("socks4"):
+                has_socks4 = True
+            elif token == "sk5" or token.startswith("socks5"):
+                has_socks5 = True
+        types = []
+        if has_http:
+            types.append(None)
+        if has_socks5:
+            types.append("socks5")
+        if has_socks4:
+            types.append("socks4")
+        return types
+
+    @staticmethod
+    def _typedProxies(ip, port, protocol):
+        """将单条 ip/port/protocol 转为候选代理列表(保持排序)"""
+        proxies = []
+        for proxy_type in ProxydbFetcher._parseProtocols(protocol):
+            if proxy_type:
+                proxies.append("%s://%s:%s" % (proxy_type, ip, port))
+            else:
+                proxies.append("%s:%s" % (ip, port))
+        return proxies
+
     def fetch(self):
         """抓取 2 页, 跨页去重"""
         seen = set()
@@ -60,10 +106,17 @@ class ProxydbFetcher(BaseFetcher):
             data = r.json
             if isinstance(data, dict) and isinstance(data.get("proxies"), list):
                 for each in data["proxies"]:
+                    if not isinstance(each, dict):
+                        continue
                     ip = each.get("ip")
                     port = each.get("port")
-                    if ip and port and self._isHttpProxy(each.get("protocol")):
-                        yield "%s:%s" % (ip, port)
+                    if not ip or not port:
+                        continue
+                    protocol = each.get("protocol")
+                    if protocol is None:
+                        protocol = each.get("protocols")
+                    for proxy in self._typedProxies(ip, port, protocol):
+                        yield proxy
                 return
 
             # JSON 接口不可用时回退解析首页 HTML 表格
@@ -86,8 +139,9 @@ class ProxydbFetcher(BaseFetcher):
             else:
                 port = "".join(tr.xpath("./td[2]//text()")).strip()
             protocol = "".join(tr.xpath("./td[3]//text()")).strip()
-            if ip and port and self._isHttpProxy(protocol):
-                yield "%s:%s" % (ip, port)
+            if ip and port:
+                for proxy in self._typedProxies(ip, port, protocol):
+                    yield proxy
 
 
 if __name__ == '__main__':

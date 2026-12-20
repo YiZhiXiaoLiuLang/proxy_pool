@@ -8,6 +8,7 @@
 -------------------------------------------------
    Change Activity:
                    2026/06/08:
+                   2026/12/19: 接口仅返回 ip/port 且已停放, 无 socks 协议字段或接口, 保留原有 HTTP 采集
 -------------------------------------------------
 """
 __author__ = 'JHao'
@@ -27,6 +28,8 @@ class DaiLi66Fetcher(BaseFetcher):
     enabled = True
 
     def fetch(self):
+        # 接口数据仅有 ip/port 字段, 无协议字段与独立 socks 接口, 仅输出 HTTP 候选;
+        # 若 ip 字段自带 scheme 则原样保留
         url = "http://api.66daili.com/?format=json"
         r = WebRequest().get(url, timeout=10)
         try:
